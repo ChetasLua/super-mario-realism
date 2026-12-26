@@ -2,6 +2,8 @@
 
 **[Play in your browser →](https://chetaslua.github.io/super-mario-realism/)**
 
+[![Super Mario Realism — The Crown Conduit](cover.jpg)](https://chetaslua.github.io/super-mario-realism/)
+
 Recover three Conduit Cores and bring down Krag-Bowser’s bridge. The whole game lives in [one HTML file](index.html), including the 3D renderer, physics, procedural scenery and sound. No installation, account or build step.
 
 ### Try this on your first run
