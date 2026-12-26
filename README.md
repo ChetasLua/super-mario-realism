@@ -1,46 +1,45 @@
-# Super Mario Realism · The Crown Conduit
+# Super Dario · The Crown Conduit
 
-**[Play in your browser →](https://chetaslua.github.io/super-mario-realism/)** · [Watch the trailer](https://chetaslua.github.io/super-mario-realism/trailer/) · [Download the game](https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/super-mario-realism-v6.html)
+**[Play in your browser →][play]** · [Download the single HTML file][download] · [Controls](#controls) · [Rights & contact](LEGAL.md)
 
-[![Super Mario Realism — The Crown Conduit](cover.jpg)](https://chetaslua.github.io/super-mario-realism/)
+[![Super Dario waves beside the brass Crown Works sign. Click to play.](cover.jpg)][play]
 
-Recover three Conduit Cores and bring down Krag-Bowser’s bridge. The whole game lives in [one HTML file](index.html), including the 3D renderer, physics, procedural scenery and sound. No installation, account or build step.
+**Dario came to fix a leak. Nobody mentioned the dragon.**
 
-### Try this on your first run
+Krag Ironjaw has stolen the three cores that keep the aqueduct running. Get them back, drop his bridge and clock out before anyone asks where the bridge went.
 
-- **Sunlit Aqueduct** — Fire at the amber winch, then walk into the scene to explore the rear deck. Watch how the work crew responds to a fire.
-- **Stormy Viaduct** — Carry speed across wet stone. Wait for the freight lift on the far side of the walkway, then jump back toward the camera.
-- **Obsidian Foundry** — Follow the casting line past the molten metal. In the last chamber, time a shot at a blue valve just as the warden passes it.
+The entire 3D game fits in [one HTML file](index.html). That includes the renderer, physics, three worksites, boss fight and sound effects. No install, build step or external assets. The screenshots below are just for this page.
 
-[![The Aqueduct, the Viaduct, the Foundry and Krag-Bowser](trailer/chapters.jpg)](https://chetaslua.github.io/super-mario-realism/trailer/)
+## Work orders
 
-### Controls
-
-| Action | Keyboard and mouse |
+| 01 · Sunlit Aqueduct | 02 · Stormy Viaduct |
 | :--- | :--- |
-| Move across the platform | **A / D** or **← / →** |
-| Walk away from / toward the camera | **W / S** |
-| Run · jump | **Shift** · tap or hold **Space** |
-| Backflip · long jump | **↓ + Space** from rest · the same while sprinting |
-| Ground pound · aerial flip | **↓** in the air · chain three running jumps |
-| Fire · aim at a specific surface | **F** · left-click the target |
-| Look around · change framing | Right-drag · **C** |
-| Pause · Realism Lab | **P** or **Esc** · **F2** |
+| [![Dario runs past gold D tokens and a burning cargo hoist at the aqueduct.](images/aqueduct.jpg)](images/aqueduct.jpg) | [![Dario jumps toward a gear block above a freight lift in the rain.](images/viaduct.jpg)](images/viaduct.jpg) |
+| **Release the cargo.** Fire at the amber winch. Walk onto the deck behind the path to see what the crew does next. | **Catch the lift.** Wet stone takes longer to stop you. Let go early, ride the lift and jump back toward the camera. |
+| **03 · Obsidian Foundry** | **Overtime · Krag Ironjaw** |
+| [![Dario clears a Magma Spark as a ladle pours molten metal behind him.](images/foundry.jpg)](images/foundry.jpg) | [![Krag Ironjaw, Warden of the Foundry, breathes fire on the bridge.](images/ironjaw.jpg)](images/ironjaw.jpg) |
+| **Cross the casting line.** Wait for a Magma Spark to fall, then go. Some of those steel plates are on their last shift. | **Resolve a management issue.** Watch Krag’s mouth. Time a shot at a blue valve when he passes underneath. |
 
-On a touch screen, play in landscape. Use **Far / Near** for depth, swipe up on **Run** to jump or down to vault, and tap the scenery to aim.
+## Controls
 
-### Offline play
+| Action | Keyboard & mouse |
+| :--- | :--- |
+| Move left / right | **A / D** or **← / →** |
+| Go into the scene / come back | **W / S** |
+| Run / jump | Hold **Shift** / tap or hold **Space** |
+| Backflip / long jump | **↓ + Space** from rest / while sprinting |
+| Stomp / flip | **↓** in midair / chain three running jumps |
+| Fire / aim at a surface | **F** / left-click the target |
+| Look around / change camera | Right-drag / **C** |
+| Pause / open the Workshop | **P** or **Esc** / **F2** |
 
-Download [the standalone HTML](https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/super-mario-realism-v6.html) and open it in a WebGL 2 browser. For slower devices, open **Realism Lab** and select **Medium**. From the title screen, the lab also lets you rotate characters, inspect animations, change the weather or jump straight to the arena.
+**Touch:** Play in landscape. Use **Far / Near** to move in depth. Slide up on **Run** to jump or down to vault. Tap the scenery to aim.
 
-### Trailer
-
-[Watch in 4K](https://chetaslua.github.io/super-mario-realism/trailer/?quality=4k) · [4K60 master · 767 MB](https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-4K60.mp4) · [1080p60 · 97 MB](https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-1080p60.mp4)
-
-The 80-second trailer was captured in the game’s WebGL renderer at 3840 × 2160. It shows the character viewer and all three zones. The final fight runs uncut from the boss entrance to the bridge collapse. The game’s sound effects are mixed with an original orchestral score made with Sound.
-
-The player starts at 1080p unless you open the 4K link. The 4K stream uses less bandwidth than the full-quality download. You can switch between 1080p and 4K without losing your place, jump to a chapter or enable English captions. The game itself never downloads the trailer.
+**Offline:** [Save the HTML file][download] and open it in a browser with WebGL 2. On slower devices, choose **Workshop → Medium**. From the title screen, the Workshop also lets you rotate the cast, inspect animations, change the weather or skip straight to the arena.
 
 ---
 
-An unofficial, non-commercial fan project. Not affiliated with or endorsed by Nintendo. Mario and related characters belong to their respective owners.
+An unofficial, noncommercial fan game by [ChetasLua](https://github.com/ChetasLua). No affiliation with or endorsement by any third-party rights holder. Publication does not grant a reuse license. [Rights, credits, privacy & reporting](LEGAL.md).
+
+[play]: https://chetaslua.github.io/super-mario-realism/
+[download]: https://github.com/ChetasLua/super-mario-realism/releases/latest/download/super-dario.html
