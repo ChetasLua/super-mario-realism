@@ -130,7 +130,8 @@ nav button[aria-current=true] time { color:var(--gold) }
    </div>
  </header>
  <div class="watch">
-  <video id="film" playsinline controls preload="none" poster="../cover.jpg" aria-label="Super Mario Realism: The Crown Conduit gameplay trailer" src="https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-1080p60.mp4">
+  <video id="film" playsinline controls preload="none" poster="../cover.jpg" aria-label="Super Mario Realism: The Crown Conduit gameplay trailer">
+   <source src="https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-1080p60.mp4" type="video/mp4">
    <track kind="captions" srclang="en" label="English" src="captions.vtt">
    <a href="https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-4K60.mp4">Download the 4K gameplay trailer</a>
   </video>
@@ -157,11 +158,15 @@ nav button[aria-current=true] time { color:var(--gold) }
 </main>
 <script>
 const film=document.querySelector('#film'), start=document.querySelector('#start'), statusLine=document.querySelector('#status'), spin=document.querySelector('#wait');
+// Release storage labels the bytes as a generic download. Keep the type
+// on <source> for WebKit, including after a quality change.
+const source=film.querySelector('source');
 const files={hd:'https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-1080p60.mp4',uhd:'https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-4K60.mp4'}, opts=[...document.querySelectorAll('[data-size]')],marks=[...document.querySelectorAll('[data-time]')];
 let current='hd',seek=0,first=true,swap=0,playing=false;
 start.hidden=false;film.controls=false;
 function play(){
- first=false;start.hidden=true;film.controls=true;spin.hidden=false;
+ if(first){first=false;film.preload='auto';film.load()}
+ start.hidden=true;film.controls=true;spin.hidden=false;
  const id=swap;
  film.play().catch(e=>{
   if(id!==swap||e.name==='AbortError')return;
@@ -176,11 +181,11 @@ function select(k){
  const old=film.playbackRate;
  current=k;++swap;
  for(const o of opts)o.setAttribute('aria-pressed',String(o.dataset.size===k));
- film.src=files[k];film.playbackRate=old;
+ source.src=files[k];
  statusLine.textContent='';
  if(first)return;
  film.preload='auto';spin.hidden=false;
- film.load();
+ film.load();film.playbackRate=old;
  if(resume)play()
 }
 function progress(){
@@ -204,11 +209,17 @@ film.addEventListener('playing',()=>{spin.hidden=true;playing=true;statusLine.te
 film.addEventListener('canplay',()=>spin.hidden=true);
 film.addEventListener('pause',()=>{spin.hidden=true;playing=false});
 film.addEventListener('ended',()=>{playing=false;spin.hidden=true});
-film.addEventListener('error',()=>{
+function streamError(){
  spin.hidden=true;
  if(current==='uhd'){select('hd');statusLine.textContent='Switched to 1080p because the 4K stream did not load.'}
- else statusLine.textContent='Playback unavailable here. Use the download arrow for the 4K MP4.'
-});
+ else {
+  const link=document.createElement('a');
+  link.href=files.hd;link.textContent='Download the smaller 1080p version.';link.style.textDecoration='underline';
+  statusLine.replaceChildren('Playback unavailable here. ',link)
+ }
+}
+source.addEventListener('error',streamError);
+film.addEventListener('error',streamError);
 if(new URLSearchParams(location.search).get('quality')==='4k')select('uhd');
 </script>
 </body>
