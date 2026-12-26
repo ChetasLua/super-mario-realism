@@ -49,6 +49,8 @@ video { display:block; width:100%; height:100%; object-fit:contain; position:abs
 .playdisk svg { height:1.2em; width:1.2em; margin-left:3px; color:var(--gold) }
 .playdisk time { font-size:.88em; font-weight:510; color:#e6dccc; padding-left:11px; border-left:1px solid #fff3 }
 .start:hover .playdisk { border-color:var(--gold); background:#19130cee }
+#lighter { position:absolute; top:7%; left:4%; z-index:3; padding:10px 14px; border-radius:8px; border:1px solid #f3cc7190; background:#0a0e13ed; color:var(--gold); font-size:clamp(12px,1vw,15px); font-weight:600 }
+#lighter:hover { color:var(--paper); border-color:var(--paper) }
 .progress { height:3px; position:absolute; top:0; left:0; right:0; z-index:2; pointer-events:none; overflow:hidden; background:#110e0977 }
 .progress:after { content:""; display:block; height:100%; width:40%; background:var(--gold); animation:loading 1.3s linear infinite }
 @keyframes loading { 0% {transform:translateX(-100%)} 100% {transform:translateX(250%)} }
@@ -137,6 +139,7 @@ nav button[aria-current=true] time { color:var(--gold) }
   </video>
   <button id="start" class="start" aria-label="Play gameplay trailer" hidden><span class="playdisk"><svg fill="currentColor" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.3 1.6Q2 .8 2 2.6v10.8q0 1.8 1.3 1l10-5.6q1.3-.8 0-1.6Z"/></svg>Watch trailer <time datetime="PT80S">1:20</time></span></button>
   <span class="progress" id="wait" hidden></span>
+  <button id="lighter" type="button" hidden>4K buffering? Continue in 1080p →</button>
  </div>
  <div id="status" role="status" aria-live="polite"></div>
  <section aria-label="Trailer playback">
@@ -144,9 +147,9 @@ nav button[aria-current=true] time { color:var(--gold) }
   <div class="tools">
    <div class="versions" role="group" aria-label="Playback quality">
     <button type="button" aria-pressed="true" data-size="hd">1080p</button>
-    <button type="button" aria-pressed="false" data-size="uhd" aria-label="4K Ultra HD">4K</button>
+    <button type="button" aria-pressed="false" data-size="uhd" aria-label="4K Ultra HD" title="Stream at 4K, 60 fps">4K</button>
    </div>
-   <a class="save" href="https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-4K60.mp4" aria-label="Download the 4K MP4"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span>Download 4K</span></a>
+   <a class="save" href="https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-4K60.mp4" aria-label="Download the full-quality 4K MP4, 767 MB" title="Full-quality 4K60 · 767 MB"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span>Download 4K</span></a>
   </div>
  </section>
  <nav aria-label="Jump to a scene">
@@ -161,8 +164,24 @@ const film=document.querySelector('#film'), start=document.querySelector('#start
 // Release storage labels the bytes as a generic download. Keep the type
 // on <source> for WebKit, including after a quality change.
 const source=film.querySelector('source');
-const files={hd:'https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-1080p60.mp4',uhd:'https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-4K60.mp4'}, opts=[...document.querySelectorAll('[data-size]')],marks=[...document.querySelectorAll('[data-time]')];
+const files={hd:'https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-1080p60.mp4',uhd:'https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-4K60-Web.mp4'}, opts=[...document.querySelectorAll('[data-size]')],marks=[...document.querySelectorAll('[data-time]')];
 let current='hd',seek=0,first=true,swap=0,playing=false;
+// Never silently lower quality on a slow connection. Offer a one-click
+// handoff at the current time if playback runs out of data.
+const lighter=document.querySelector('#lighter');
+let delay=0;
+function clearOffer(){clearTimeout(delay);delay=0;lighter.hidden=true}
+function buffer(){
+ if(film.paused)return;
+ spin.hidden=false;
+ if(current==='uhd'&&!delay){
+  delay=setTimeout(()=>{
+   delay=0;
+   if(current==='uhd'&&!film.error&&!film.paused&&film.readyState<3)lighter.hidden=false
+  },3200)
+ }
+}
+lighter.addEventListener('click',()=>{select('hd');film.focus({preventScroll:true})});
 start.hidden=false;film.controls=false;
 function play(){
  if(first){first=false;film.preload='auto';film.load()}
@@ -176,6 +195,7 @@ function play(){
 }
 function select(k){
  if(current===k)return;
+ clearOffer();
  const resume=!film.paused||playing;
  if(film.readyState)seek=film.currentTime;
  const old=film.playbackRate;
@@ -201,16 +221,17 @@ for(const mark of marks)mark.addEventListener('click',()=>{
  play()
 });
 for(const opt of opts)opt.addEventListener('click',()=>select(opt.dataset.size));
-start.addEventListener('click',play);
+start.addEventListener('click',ev=>{play();if(ev.detail===0)film.focus({preventScroll:true})});
 film.addEventListener('loadedmetadata',()=>{if(seek){film.currentTime=seek;seek=0}});
 film.addEventListener('timeupdate',progress);
-film.addEventListener('waiting',()=>{if(!film.paused)spin.hidden=false});
+film.addEventListener('waiting',buffer);
+for(const state of ['playing','canplay','pause','ended','error'])film.addEventListener(state,clearOffer);
 film.addEventListener('playing',()=>{spin.hidden=true;playing=true;statusLine.textContent=''});
 film.addEventListener('canplay',()=>spin.hidden=true);
 film.addEventListener('pause',()=>{spin.hidden=true;playing=false});
 film.addEventListener('ended',()=>{playing=false;spin.hidden=true});
 function streamError(){
- spin.hidden=true;
+ clearOffer();spin.hidden=true;
  if(current==='uhd'){select('hd');statusLine.textContent='Switched to 1080p because the 4K stream did not load.'}
  else {
   const link=document.createElement('a');

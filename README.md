@@ -35,9 +35,11 @@ Download [the standalone HTML](https://github.com/ChetasLua/super-mario-realism/
 
 ### Trailer
 
-[Watch in 4K](https://chetaslua.github.io/super-mario-realism/trailer/?quality=4k) · [Save the 4K60 MP4](https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-4K60.mp4) · [Smaller 1080p60 MP4](https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-1080p60.mp4)
+[Watch in 4K](https://chetaslua.github.io/super-mario-realism/trailer/?quality=4k) · [4K60 master · 767 MB](https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-4K60.mp4) · [1080p60 · 97 MB](https://github.com/ChetasLua/super-mario-realism/releases/download/v6.0.0/Super-Mario-Realism-V6-Gameplay-Trailer-1080p60.mp4)
 
-The 80-second trailer uses the live WebGL renderer at 3840 × 2160. It includes the character viewer, all three zones and an uncut fight at the bridge. The score is an original instrumental created with Sound, mixed with the game’s effects. The trailer is separate from the game; gameplay needs no video or audio downloads.
+The 80-second trailer was captured in the game’s WebGL renderer at 3840 × 2160. It shows the character viewer and all three zones. The final fight runs uncut from the boss entrance to the bridge collapse. The game’s sound effects are mixed with an original orchestral score made with Sound.
+
+The player starts at 1080p unless you open the 4K link. The 4K stream uses less bandwidth than the full-quality download. You can switch between 1080p and 4K without losing your place, jump to a chapter or enable English captions. The game itself never downloads the trailer.
 
 ---
 
