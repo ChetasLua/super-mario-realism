@@ -10,7 +10,9 @@ Krag Ironjaw took the three cores that power the Crown Works. Get the water movi
 
 The entire 3D game runs in [one HTML file](index.html). That includes the renderer, physics, procedurally built characters and environments, interface, and embedded sound effects. No install, build step or external assets. The five pictures on this page are in-game captures, not files the game loads.
 
-**V7.3 · Smoother frame times.** The game prepares the Viaduct’s wet ground cover while Dario slides down the flagpole. During the fight with Krag, the renderer skips work that never made it into the picture. The same lighting, rain, shadows and character detail stay on screen.
+**V7.4 · Footwork, fire & flowing water.** Dario plants his boots on moving lifts, reaches for ledges and bends his knees to take a hard landing. A sprint through a stream kicks up a wake. Jump out and watch the water fly off his heels.
+
+**Try it at the first leak.** Click or tap the dry grass just to the right of the stream, near the front edge of the path. Once it catches, hit the red wheel by the spout. The water takes a moment to reach the flames. You can step into the jet to block it, or fire through it to cool a shot in midair.
 
 ## Work orders
 
