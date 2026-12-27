@@ -2,44 +2,52 @@
 
 **[Play in your browser →][play]** · [Download the single HTML file][download] · [Controls](#controls) · [Rights & contact](LEGAL.md)
 
-[![Super Dario waves beside the brass Crown Works sign. Click to play.](cover.jpg)][play]
+[![Dario waves beside the brass Crown Works sign. Click to play.](cover.jpg)][play]
 
 **Dario came to fix a leak. Nobody mentioned the dragon.**
 
-Krag Ironjaw has stolen the three cores that keep the aqueduct running. Get them back, drop his bridge and clock out before anyone asks where the bridge went.
+Krag Ironjaw took the three cores that power the Crown Works. Get the water moving again, free the crew and clock out before anyone asks where the bridge went.
 
-The entire 3D game fits in [one HTML file](index.html). That includes the renderer, physics, three worksites, boss fight and sound effects. No install, build step or external assets. The screenshots below are just for this page.
+The entire 3D game runs in [one HTML file](index.html). That includes the renderer, physics, procedurally built characters and environments, interface, and embedded sound effects. No install, build step or external assets. The five pictures on this page are in-game captures, not files the game loads.
 
 ## Work orders
 
-| 01 · Sunlit Aqueduct | 02 · Stormy Viaduct |
+| 01 · Sunlit Aqueduct | 02 · Limestone Viaduct |
 | :--- | :--- |
-| [![Dario runs past gold D tokens and a burning cargo hoist at the aqueduct.](images/aqueduct.jpg)](images/aqueduct.jpg) | [![Dario jumps toward a gear block above a freight lift in the rain.](images/viaduct.jpg)](images/viaduct.jpg) |
-| **Release the cargo.** Fire at the amber winch. Walk onto the deck behind the path to see what the crew does next. | **Catch the lift.** Wet stone takes longer to stop you. Let go early, ride the lift and jump back toward the camera. |
+| [![Dario rides a plume of steam over a blue pressure vessel by the aqueduct.](images/aqueduct.jpg)](images/aqueduct.jpg) | [![Dario leaps from a lift toward a gear block in the rain.](images/viaduct.jpg)](images/viaduct.jpg) |
+| **Make steam.** Stand on the grate below the high coins. Fire into the pool and steer as the steam lifts you. | **Take the back route.** After the first core, look for the turning wheel. Walk into the scene to cross the new blue walkway. |
 | **03 · Obsidian Foundry** | **Overtime · Krag Ironjaw** |
-| [![Dario clears a Magma Spark as a ladle pours molten metal behind him.](images/foundry.jpg)](images/foundry.jpg) | [![Krag Ironjaw, Warden of the Foundry, breathes fire on the bridge.](images/ironjaw.jpg)](images/ironjaw.jpg) |
-| **Cross the casting line.** Wait for a Magma Spark to fall, then go. Some of those steel plates are on their last shift. | **Resolve a management issue.** Watch Krag’s mouth. Time a shot at a blue valve when he passes underneath. |
+| [![Dario jumps past a suspended walkway above a molten casting line.](images/foundry.jpg)](images/foundry.jpg) | [![Krag Ironjaw vents a stream of fire through his brass-trimmed jaws.](images/ironjaw.jpg)](images/ironjaw.jpg) |
+| **Drop a bridge.** Face the red rope loop and fire. Wait for the suspended deck to settle before stepping onto it. | **Watch the armor.** Plates and horns break away as Krag overheats. Land on the blue mark when he lowers his head, or get past him to the bridge release. |
+
+**A favor for a favor.** Stop beside the caged porter on the rear deck. Heat the red pin, then hit the blue valve while the pin is glowing. A crewmate at the next lift will return the favor. Use two deliberate **F** presses on the approach, or aim at the targets directly.
 
 ## Controls
 
 | Action | Keyboard & mouse |
 | :--- | :--- |
 | Move left / right | **A / D** or **← / →** |
-| Go into the scene / come back | **W / S** |
-| Run / jump | Hold **Shift** / tap or hold **Space** |
+| Move into the scene / come back | **W / S** |
+| Sprint / jump | Hold **Shift** / tap or hold **Space** |
 | Backflip / long jump | **↓ + Space** from rest / while sprinting |
-| Stomp / flip | **↓** in midair / chain three running jumps |
-| Fire / aim at a surface | **F** / left-click the target |
+| Wall kick / vault | Press **Space** during a slide / sprint into a low ledge |
+| Climb / drop | Hold toward the ledge or press **Space** / press **↓** while hanging |
+| Stomp | **↓** in midair |
+| Fire / aim | **F** / left-click the target |
 | Look around / change camera | Right-drag / **C** |
-| Pause / open the Workshop | **P** or **Esc** / **F2** |
+| Pause / Workshop | **P** or **Esc** / **F2** |
 
-**Touch:** Play in landscape. Use **Far / Near** to move in depth. Slide up on **Run** to jump or down to vault. Tap the scenery to aim.
+**Touch:** Use landscape for a wider view. **Far / Near** moves in depth. Slide up on **Run** to jump. Tap the scenery to aim.
 
-**Offline:** [Save the HTML file][download] and open it in a browser with WebGL 2. On slower devices, choose **Workshop → Medium**. From the title screen, the Workshop also lets you rotate the cast, inspect animations, change the weather or skip straight to the arena.
+**Standard gamepad:** Move with the left stick, look with the right. On an Xbox layout use **A** to jump, **Y** to duck, **LB** to run and **RB** to fire.
+
+**Offline:** [Save the HTML file][download], then open it in a browser with WebGL 2. Choose **Workshop → Medium** for lighter rendering. From the title, open the Workshop to turn the models, inspect Dario’s workwear and see Krag’s damaged armor. Use **1 / 2 / 3** on the title screen to start a specific site.
+
+**Saving in V7:** Light a beacon to save on this device. Choose **Continue shift** on the title screen in the same browser and location. The online game and downloaded file have separate storage. If browser storage is blocked, the game still runs but a save might not survive a reload. Changing tabs pauses the action and sound. Resume when you’re ready.
 
 ---
 
-An unofficial, noncommercial fan game by [ChetasLua](https://github.com/ChetasLua). No affiliation with or endorsement by any third-party rights holder. Publication does not grant a reuse license. [Rights, credits, privacy & reporting](LEGAL.md).
+An independent, unofficial, noncommercial project by [ChetasLua](https://github.com/ChetasLua). No affiliation with or endorsement by any third-party rights holder. Publication does not grant a reuse license. [Rights, credits, privacy & reporting](LEGAL.md).
 
 [play]: https://chetaslua.github.io/super-mario-realism/
 [download]: https://github.com/ChetasLua/super-mario-realism/releases/latest/download/super-dario.html
