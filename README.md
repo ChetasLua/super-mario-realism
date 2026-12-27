@@ -10,7 +10,7 @@ Krag Ironjaw took the three cores that power the Crown Works. Get the water movi
 
 The entire 3D game runs in [one HTML file](index.html). That includes the renderer, physics, procedurally built characters and environments, interface, and embedded sound effects. No install, build step or external assets. The five pictures on this page are in-game captures, not files the game loads.
 
-**V7.1 · Camera update.** Turn on a ledge and the horizon stays put. Sprint long enough and the view eases ahead. On a jump, the camera makes room for the landing, including moving lifts and the lower route if you miss a platform. At each flag, the camera waits for Dario to land before moving in for the close-up.
+**V7.2 · Movement and jumps.** Release the controls and Dario plants his boots. Reverse and he leans into the turn. Tap for a short hop, hold for height, or get a running start to clear a gap. A jump pressed just before landing or just after stepping off an edge still counts.
 
 ## Work orders
 
@@ -31,7 +31,7 @@ The entire 3D game runs in [one HTML file](index.html). That includes the render
 | Move left / right | **A / D** or **← / →** |
 | Move into the scene / come back | **W / S** |
 | Sprint / jump | Hold **Shift** / tap or hold **Space** |
-| Backflip / long jump | **↓ + Space** from rest / while sprinting |
+| Backflip / long jump | Tap **↓ + Space** together from rest / at speed |
 | Wall kick / vault | Press **Space** during a slide / sprint into a low ledge |
 | Climb / drop | Hold toward the ledge or press **Space** / press **↓** while hanging |
 | Stomp | **↓** in midair |
@@ -39,19 +39,21 @@ The entire 3D game runs in [one HTML file](index.html). That includes the render
 | Look around / change camera | Right-drag / **C** |
 | Pause / Workshop | **P** or **Esc** / **F2** |
 
+**Landing on a small platform?** Let go of the direction in midair to shorten your reach. Hold through the landing to keep running. A moving lift lends you some of its speed at takeoff.
+
 **Camera comfort:** Press **C** to cycle through Follow, Close and Wide. For less camera travel, open **Workshop (F2)** and enable **Steady camera**. You can still look around manually.
 
-**Touch:** Use landscape for a wider view. **Far / Near** moves in depth. Slide up on **Run** to jump. Tap the scenery to aim.
+**Touch:** Use landscape for a wider view. **Far / Near** moves in depth. Slide up on **Run** for a running jump or down for a long jump. In the air, drag across the directional pad to steer. Tap **Duck** to stomp. Tap the scenery to aim.
 
 **Standard gamepad:** Move with the left stick, look with the right. On an Xbox layout use **A** to jump, **Y** to duck, **LB** to run and **RB** to fire.
 
 **Offline:** [Save the HTML file][download], then open it in a browser with WebGL 2. Choose **Workshop → Medium** for lighter rendering. From the title, open the Workshop to turn the models, inspect Dario’s workwear and see Krag’s damaged armor. Use **1 / 2 / 3** on the title screen to start a specific site.
 
-**Saving in V7:** Light a beacon to save on this device. Choose **Continue shift** on the title screen in the same browser and location. The online game and downloaded file have separate storage. If browser storage is blocked, the game still runs but a save might not survive a reload. Changing tabs pauses the action and sound. Resume when you’re ready.
+**Saving:** Light a beacon to save on this device. Choose **Continue shift** on the title screen in the same browser and location. The online game and downloaded file have separate storage. If browser storage is blocked, the game still runs but a save might not survive a reload. Changing tabs pauses the action and sound. Resume when you’re ready.
 
 ---
 
-An independent, unofficial, noncommercial project by [ChetasLua](https://github.com/ChetasLua). No affiliation with or endorsement by any third-party rights holder. Publication does not grant a reuse license. [Rights, credits, privacy & reporting](LEGAL.md).
+An independent, unofficial, noncommercial project by [ChetasLua](https://github.com/ChetasLua). No affiliation with or endorsement by any third-party rights holder. Public access is not a reuse license or legal clearance. In the game, see **Workshop → Credits & rights**. [Rights, credits, privacy & reporting](LEGAL.md).
 
 [play]: https://chetaslua.github.io/super-mario-realism/
 [download]: https://github.com/ChetasLua/super-mario-realism/releases/latest/download/super-dario.html

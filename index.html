@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <!--
-Super Dario — The Crown Conduit | v7.0 | independent, noncommercial project by ChetasLua.
+Super Dario — The Crown Conduit | v7.2 | independent, noncommercial project by ChetasLua.
 No affiliation, sponsorship, authorization or endorsement by any other rights holder
 is claimed. All third-party rights are reserved. Public access is not an open-source
 license or a grant of third-party rights. See LEGAL.md in the project repository.
@@ -742,6 +742,58 @@ This file is self-contained. Where available, browser storage keeps a local chec
     ArrowRight: true
   };
 
+  // The controller, camera and feet share one ballistic model. Distances
+  // are metres, times are seconds. A falling body reaches terminal speed;
+  // a lift can keep moving after that, so solve the last part separately.
+  const riseG = 42, fallG = 54, terminal = 28.8;
+  SDR.Kinetics = Object.freeze({
+    walk:6.28, run:9.52, riseG, fallG, terminal,
+    launchScale: Math.sqrt(riseG/26.5), hardFall: Math.sqrt(2*fallG*5.55),
+    // A rebound replaces the previous flight, including a downstroke.
+    // Key release must not brake a piston, vent, stomp or spring.
+    launch(p,speed) {
+      p.heelTime=p.jumpCut=p.jumpSpin=p.spinner=p.flightTime=0;
+      p.jumpBufferTimer=p.coyoteTimer=p.chainTime=p.motor=0;
+      p.inherited=p.liftX=p.liftY=p.coilHold=p.coilSpeed=0;
+      p.canTrim=p.tapPending=p.linkTurn=p.grounded=false;
+      p.jumpStyle='bound';p.launched=true;p.onPlatform=p.springPad=null;
+      p.arcStart=p.y;p.launchVy=p.vy=speed;
+    },
+    descent(height,vy=0,lift=0) {
+      const relative=vy-lift, disc=relative*relative+2*fallG*height;
+      if(disc<0)return Infinity;
+      const t=(relative+Math.sqrt(disc))/fallG;
+      const free=Math.max(0,(terminal+vy)/fallG);
+      if(t<=free)return t;
+      const left=height+free*(relative-.5*fallG*free);
+      return free+left/Math.max(.01,terminal+lift);
+    }
+  });
+
+  // Store press order rather than cancelling opposite keys. Rolling your
+  // thumb across the pad reverses on the new press, not the old release.
+  let _order=0, _tapX=0, _tapZ=0, _pulseX=false, _pulseZ=false;
+  let _jumpEdge=false, _touchJumpPending=false, _tapDuck=false, _pulseDuck=false;
+  function notePress(key) {
+    // Detect the logical button going down, including release/repress
+    // between polls, but not a second binding while one stays down.
+    if(key==='Space'||key==='KeyZ'||key==='ArrowUp'||key==='jump'){
+      if(!(_keysDown.Space||_keysDown.KeyZ||_keysDown.ArrowUp||_touchDown.jump))_jumpEdge=key;
+      return;
+    }
+    if(State.mode!=='playing'||State.inspectorHold)return;
+    switch(key){
+      case 'ArrowDown':case 'ControlLeft':case 'ControlRight':case 'crouch':_tapDuck=key;break;
+      case 'KeyA': case 'ArrowLeft': case 'left': _tapX=-1;break;
+      case 'KeyD': case 'ArrowRight':case 'right':_tapX=1;break;
+      case 'KeyW': case 'KeyQ': case 'far': _tapZ=1;break;
+      case 'KeyS': case 'KeyE': case 'near':_tapZ=-1;break;
+    }
+  }
+  function axis(v) {
+    return Math.sign(v)*clamp((Math.abs(v)-.18)/.78,0,1);
+  }
+
   const _keysDown = Object.create(null);
   const _keysJustPressed = Object.create(null);
   const _touchDown = Object.create(null);
@@ -772,12 +824,25 @@ This file is self-contained. Where available, browser storage keeps a local chec
     debugTogglePressed: false,
     levelWarp: -1,
 
-    setTouch(action, down) {
+    setTouch(action, down, cancelled=false) {
       const flag = !!down;
       if (flag && !_touchDown[action]) {
         _touchJustPressed[action] = true;
+        notePress(action);
+        _touchDown[action] = ++_order;
+      } else if (!flag) {
+        delete _touchDown[action];
+        if(cancelled){
+          delete _touchJustPressed[action];
+          if(action==='jump'){
+            if(_jumpEdge==='jump')_jumpEdge=false;
+            if(_touchJumpPending)this.jumpPressed=_touchJumpPending=false;
+          }
+          if(action==='crouch'&&_tapDuck==='crouch')_tapDuck=false;
+          if(action===(_tapX>0?'right':'left'))_tapX=0;
+          if(action===(_tapZ>0?'far':'near'))_tapZ=0;
+        }
       }
-      _touchDown[action] = flag;
     },
 
     clearAll() {
@@ -786,6 +851,8 @@ This file is self-contained. Where available, browser storage keeps a local chec
       for (const k in _touchDown) delete _touchDown[k];
       for (const k in _touchJustPressed) delete _touchJustPressed[k];
       this.moveX = 0;
+      _order=_tapX=_tapZ=0;_jumpEdge=_touchJumpPending=_tapDuck=_pulseDuck=false;
+      _pulseX=_pulseZ=false;
       this.moveY = this.depth = this.lookX = this.lookY = 0; this.spark=false;
       this.jumpHeld = false;
       this.jumpPressed = false;
@@ -824,8 +891,8 @@ This file is self-contained. Where available, browser storage keeps a local chec
             if (!pad || !pad.connected) continue;
             const ax0 = pad.axes && pad.axes.length > 0 ? pad.axes[0] : 0;
             const ax1 = pad.axes && pad.axes.length > 1 ? pad.axes[1] : 0;
-            if (Math.abs(ax0) > 0.18) gpMoveX = ax0;
-            if (Math.abs(ax1) > 0.18) gpMoveY = -ax1; // +Y is up
+            gpMoveX=axis(ax0);
+            gpMoveY=-axis(ax1); // +Y is up
 
             const axes=pad.axes;
             if(axes&&axes.length>=4){
@@ -861,27 +928,31 @@ This file is self-contained. Where available, browser storage keeps a local chec
           (State.mode==='title'||State.mode==='victory'||State.mode==='gameover'||State.mode==='level_clear')){
         _padConfirmLatch=true;gpJump=false;gpPause=false;Events.emit('pad:confirm');
       }
-      const kLeft = !!(_keysDown.KeyA || _keysDown.ArrowLeft || _touchDown.left);
-      const kRight = !!(_keysDown.KeyD || _keysDown.ArrowRight || _touchDown.right);
-      const kUp = !!(_keysDown.KeyW || _keysDown.ArrowUp || _touchDown.up);
-      const kDown = !!(_keysDown.KeyS || _keysDown.ArrowDown || _touchDown.down || _touchDown.crouch);
-
-      const rawX = (kRight ? 1 : 0) - (kLeft ? 1 : 0) + gpMoveX;
-      const rawY = (kUp ? 1 : 0) - (kDown ? 1 : 0) + gpMoveY;
-      this.moveX = clamp(rawX, -1, 1);
-      this.moveY = clamp(rawY, -1, 1);
+      const left=Math.max(_keysDown.KeyA||0,_keysDown.ArrowLeft||0,_touchDown.left||0);
+      const right=Math.max(_keysDown.KeyD||0,_keysDown.ArrowRight||0,_touchDown.right||0);
+      const far=Math.max(_keysDown.KeyW||0,_keysDown.KeyQ||0,_touchDown.far||0);
+      const near=Math.max(_keysDown.KeyS||0,_keysDown.KeyE||0,_touchDown.near||0);
+      const up=!!(_keysDown.KeyW||_keysDown.ArrowUp||_touchDown.up);
+      const down=!!(_keysDown.KeyS||_keysDown.ArrowDown||_touchDown.down||_touchDown.crouch);
+      // A tap between two fixed steps still gets one step. A held button
+      // always has priority over a resting, slightly off-centre stick.
+      const horizontal=Math.sign(right-left)||gpMoveX;
+      const depth=Math.sign(far-near)||gpMoveY;
+      _pulseX=!horizontal&&!!_tapX;
+      _pulseZ=!depth&&!!_tapZ;
+      this.moveX=horizontal||_tapX;
+      this.depth=depth||_tapZ;
+      this.moveY=(Number(up)-Number(down))||gpMoveY;
       this.lookX=clamp(lookX + +!!_keysDown.BracketRight - +!!_keysDown.BracketLeft,-1,1);
       this.lookY=lookY;
-      this.depth=clamp(+!!(_keysDown.KeyW||_keysDown.KeyQ||_touchDown.far)
-                    - +!!(_keysDown.KeyS||_keysDown.KeyE||_touchDown.near)+gpMoveY,-1,1);
       this.spark=!!(_keysDown.KeyF||_keysDown.KeyX||_keysDown.KeyJ||_touchDown.fire||gpFire);
 
       const jumpNow = !!(
         _keysDown.Space || _keysDown.KeyZ || _keysDown.ArrowUp || _touchDown.jump || gpJump
       );
-      const jumpKeyEdge = !!(
-        _keysJustPressed.Space || _keysJustPressed.KeyZ || _keysJustPressed.ArrowUp || _touchJustPressed.jump
-      );
+      const jumpKeyEdge = _jumpEdge && !gpJump;
+      if(jumpKeyEdge)_touchJumpPending=_jumpEdge==='jump';
+      _jumpEdge=false;
 
       const fireNow = !!(
         _keysDown.KeyF || _keysDown.KeyJ || _keysDown.KeyX ||
@@ -896,7 +967,9 @@ This file is self-contained. Where available, browser storage keeps a local chec
         _keysDown.ShiftLeft || _keysDown.ShiftRight || _keysDown.KeyJ || _keysDown.KeyX ||
         _touchDown.sprint || gpSprint
       );
-      this.crouchHeld = !!(_keysDown.ControlLeft || _keysDown.ControlRight || _keysDown.ArrowDown || _touchDown.crouch || gpCrouch);
+      const duck=!!(_keysDown.ControlLeft||_keysDown.ControlRight||_keysDown.ArrowDown||_touchDown.crouch||gpCrouch);
+      _pulseDuck=!duck&&!!_tapDuck;
+      this.crouchHeld=duck||_pulseDuck;
 
       this.jumpHeld = jumpNow;
       this.fireHeld = fireNow;
@@ -945,6 +1018,12 @@ This file is self-contained. Where available, browser storage keeps a local chec
     },
 
     clearStepEdges() {
+      _tapX=_tapZ=0;
+      if(_pulseX)this.moveX=0;
+      if(_pulseZ)this.depth=0;
+      if(_pulseDuck)this.crouchHeld=false;
+      _touchJumpPending=_tapDuck=_pulseDuck=false;
+      _pulseX=_pulseZ=false;
       this.jumpPressed = false;
       this.jumpReleased = false;
       this.firePressed = false;
@@ -969,6 +1048,7 @@ This file is self-contained. Where available, browser storage keeps a local chec
 
   function _isEditableTarget(el) {
     if (!el || !el.tagName) return false;
+    if(el.tagName==='SUMMARY')return true;
     const tag = el.tagName.toUpperCase();
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
   }
@@ -986,8 +1066,9 @@ This file is self-contained. Where available, browser storage keeps a local chec
       }
       if (!_keysDown[code]) {
         _keysJustPressed[code] = true;
+        notePress(code);
+        _keysDown[code] = ++_order;
       }
-      _keysDown[code] = true;
     }, { passive: false });
 
     global.addEventListener('keyup', function (e) {
@@ -8886,7 +8967,7 @@ void main(){
   const QUAL = {
     medium: { cap: 1.0e6, slices: 1, steps: 3, ssr: 0, shaft: 6, far: 16, near: 10 },
     high: { cap: 1.5e6, slices: 1, steps: 4, ssr: 14, shaft: 8, far: 24, near: 14 },
-    ultra: { cap: 1.7e6, slices: 1, steps: 5, ssr: 20, shaft: 10, far: 36, near: 20 }
+    ultra: { cap: 1.6e6, slices: 1, steps: 5, ssr: 20, shaft: 10, far: 36, near: 20 }
   };
 
   // ============================================================================
@@ -8996,6 +9077,33 @@ void main(){
     return {scale:1,goal:0,load:1,hot:0,cool:0,hold:1.32,retry:0,backoff:7,before:0,flat:0,pin:0,promoted:0};
   }
   const _dyn=newBudget();
+
+  // A long GPU queue can delay a turn even while the browser is still
+  // presenting every frame. Test completion *without* waiting two frames
+  // later. Ignore one-off uploads and callbacks too close together to
+  // count as separate display intervals. Never change the physics clock.
+  const submitted=[null,null], issued=[0,0];
+  let writeSlot=0, backlogged=0;
+  function clearSubmissions(gl){
+    for(let i=0;i<2;i++){
+      if(submitted[i])gl.deleteSync(submitted[i]);
+      submitted[i]=null;
+    }
+    backlogged=0;
+  }
+  function gpuPressure(gl,period){
+    const i=writeSlot, now=performance.now(), older=submitted[i];
+    if(older){
+      const age=now-issued[i];
+      const late=age>=1.48*period && age<4*period &&
+        gl.clientWaitSync(older,0,0)===gl.TIMEOUT_EXPIRED;
+      backlogged=late?backlogged+1:0;
+      gl.deleteSync(older);
+    }else backlogged=0;
+    submitted[i]=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
+    issued[i]=now;writeSlot^=1;
+    return backlogged>=2;
+  }
 
   // ============================================================================
   // 4. Targets
@@ -9115,6 +9223,7 @@ void main(){
     _outW = Math.max(2, Math.min(mx, outW | 0));
     _outH = Math.max(2, Math.min(mx, outH | 0));
     const s = sceneScale();
+    clearSubmissions(gl);
     destroyFramebuffers(gl,true);
     _width = Math.max(2, Math.round(_outW * s));
     _height = Math.max(2, Math.round(_outH * s));
@@ -9320,9 +9429,9 @@ void main(){
         // flight when a solid block is about to interrupt it.
         const gap=b.y-(py+p.h);
         if(vy>0&&!b.oneWay&&gap>=-.017&&gap<vy*.24){
-          const relY=vy-(b.vy||0),sq=relY*relY-53*gap;
+          const relY=vy-(b.vy||0),sq=relY*relY-2*SDR.Kinetics.riseG*gap;
           if(sq>=0){
-            const t=(relY-sqrt(sq))/26.5;
+            const t=(relY-sqrt(sq))/SDR.Kinetics.riseG;
             const at=x+(vx-(b.vx||0))*t;
             if(t<.24&&at>b.x-half+.048&&at<b.x+b.w+half-.048&&
                SDR.City.overlap(b,z+dz*t,.23))
@@ -9331,9 +9440,8 @@ void main(){
         }
         const h=b.y+b.h;
         if(h>roof+min(1,abs(b.vy||0)*rise)||h<py-17)continue;
-        const sv=down-(b.vy||0),disc=sv*sv+68*(peak-h-rise*(b.vy||0));
-        if(disc<0)continue;
-        const fall=(sv+sqrt(disc))/34.,t=rise+fall;
+        const lift=b.vy||0;
+        const fall=SDR.Kinetics.descent(peak-h-rise*lift,down,lift),t=rise+fall;
         if(t>=first||t<-.005||fall<-.027)continue;
         const atZ=z+min(t,p.ejected>.1?.76:.246)*dz;
         if(!SDR.City.overlap(b,atZ))continue;
@@ -9420,22 +9528,23 @@ void main(){
     const lost=dead||R.pitStop;
     R.float=M.damp(R.float,air?1:0,air?6.7:3.7,dt);
 
-    // Reserve the landing before the apex. Include lift velocity, the softer
-    // gravity around the crest and the surface that can actually be reached.
-    const up=air?max(0,vy):0,g=player.jumpCoast>0?24.38:26.5;
-    const rise=up/g+(SDR.Input.jumpHeld?.056*M.smoothstep(0,2.18,up):0);
+    // Reserve the landing before the apex. A released jump still has
+    // part of the braking impulse left, but no artificial hang time.
+    const g=SDR.Kinetics.riseG;
+    const trim=player.jumpCut>0?player.jumpCut*(1-M.smoothstep(0,1,player.jumpBrake||0)):0;
+    const up=air?max(0,vy-trim):0,rise=up/g;
     const peak=py+up*up/(2*g);
     const known=air&&!lost&&survey(level,player,px,vy,vx,rise,peak,R);
     const plane=glide(R,'travelZ',pz+M.clamp(.105*vz,-.65,.65),16,dt,snap);
     const aim=dollyX(R,px,vx,dt,snap,steady?1:0,R.float,min(1,field*asp/10.6));
     const a=level.bounds;
     const high=lost?min(R.lastFloor+1.1,path+3):py;
-    const forward=air?min(.207,up/g):0;
+    const forward=air?min(.218,up/g):0;
     const next=min(high+(up-.5*forward*g)*forward,air&&!lost?R.lintel:Infinity);
     const crown=1.362+.383*big;
     const riseEnd=next+crown;
     const atop=peak-path;
-    const timeToRoad=Math.sqrt(max(0.,atop)/17.)+.055;
+    const timeToRoad=SDR.Kinetics.descent(max(0,atop))+.055;
     const sideways=min(11.86,abs(vx)+up*.53);
     const reach=sideways*timeToRoad;
     const crossing=M.smoothstep(.56,2.92,next-path);
@@ -9526,7 +9635,7 @@ void main(){
     const charge=b.state==='slam_windup'?M.smoothstep(.033,.81,1-b.stateTimer/(b.windupSpan||.95)):0;
     const lift=b.phase===3?16.8:b.phase===2?15.6:14.5;
     const slam=b.state==='leap'?max(0,b.y-floor)+Math.pow(max(0,b.vy||0),2)/62.:charge*lift*lift/62.;
-    const top=p.y-floor+1.42+.31*(SDR.State.powerState?1:0)+Math.pow(max(p.vy,0),2)/53.;
+    const top=p.y-floor+1.42+.31*(SDR.State.powerState?1:0)+Math.pow(max(p.vy,0),2)/(2*SDR.Kinetics.riseG);
     const up=max(5.23,top,3.86+slam);
     const base=steady?10.9:9.42;
     const field=max(base+.92*short,up/(.625-.083*short));
@@ -10084,7 +10193,7 @@ void main(){
   // Adapt to actual presentation intervals, not CPU time or guessed
   // hardware. A single hitch mustn't soften a second of gameplay. When a
   // promotion misses budget, back off that specific promotion for longer.
-  function frameBudget(d,dt,targetMs){
+  function frameBudget(d,dt,targetMs,pressure){
     const sample=Math.min(2.8,1000*dt/targetMs);
     if(!d.goal || Math.abs(targetMs-d.goal)>.4){
       d.goal=targetMs;d.load=1;d.hot=d.cool=d.flat=d.pin=0;
@@ -10094,7 +10203,8 @@ void main(){
     d.hot=d.load>1.043?d.hot+dt:0;
     d.cool=d.load<1.014?d.cool+dt:0;
     d.retry=Math.max(0,d.retry-dt);d.promoted-=dt;
-    if((d.hold-=dt)>0)return d.scale;
+    // A recent upgrade may be revoked quickly if it added latency.
+    if((d.hold-=dt)>0 && !pressure)return d.scale;
     let next=d.scale;
     // Some WebViews/power modes lock rAF to 30, independent of GPU cost.
     // A sustained plateau through two large cuts isn't a signal to
@@ -10108,8 +10218,8 @@ void main(){
         return d.scale;
       }
     }
-    if(!d.pin && d.hot>(d.load>1.27?.29:.49)){
-      if(d.load>=1.34 && d.before>=1.34 && Math.abs(d.load-d.before)<.044)d.flat++;
+    if(!d.pin && (pressure || d.hot>(d.load>1.27?.29:.49))){
+      if(!pressure && d.load>=1.34 && d.before>=1.34 && Math.abs(d.load-d.before)<.044)d.flat++;
       else d.flat=0;
       if(d.flat>=2 && d.scale<=.641){
         d.pin=d.load;d.hold=2.75;
@@ -10117,7 +10227,9 @@ void main(){
         if(d.promoted>0)d.backoff=Math.min(54,d.backoff*2.1);
         else if(d.retry<=0)d.backoff=7;
         d.before=d.load;d.hold=1.22;d.retry=d.backoff;d.promoted=0;
-        next=Math.max(.6,d.scale-(d.load>1.278?.14:.08));
+        // A queue spike needn't lower the detail indefinitely.
+        // Reserve the smallest sizes for measured sustained overload.
+        next=pressure?Math.max(.74,d.scale-.15):Math.max(.6,d.scale-(d.load>1.278?.14:.08));
       }
     }else if(!d.pin && d.cool>4.4 && d.retry<=0 && d.scale<.999){
       d.hold=1.31;d.promoted=4.25;d.before=d.flat=0;
@@ -10129,9 +10241,17 @@ void main(){
   function updateDynRes() {
     const S=SDR.State;
     S.metrics.renderScale = Number(sceneScale().toFixed(2));
-    if (S.mode!=='playing' && S.mode!=='boss_intro') return;
-    const result=frameBudget(_dyn,_dt,S.metrics.targetMs||1000/60);
+    if (S.mode!=='playing' && S.mode!=='boss_intro'){
+      if(submitted[0]||submitted[1])clearSubmissions(_gl);
+      return;
+    }
+    const period=S.metrics.targetMs||1000/60;
+    const ready=_dyn.hold<=0 || (_dyn.promoted>0 && _dyn.hold<1.11);
+    const pressure=ready && !_dyn.pin && _dyn.scale>.75 &&
+      _sceneFbo && gpuPressure(_gl,period);
+    const result=frameBudget(_dyn,_dt,period,pressure);
     if(result!==_dyn.scale){
+      clearSubmissions(_gl);
       _dyn.scale=result;
       resizeKeepingHistory(_gl);
     }
@@ -10598,6 +10718,7 @@ void main(){
     dispose(glIn) {
       const gl = glIn || _gl;
       if (!gl) return;
+      clearSubmissions(gl);
       if(aimRead)gl.deleteSync(aimRead.fence);
       if(aimBuffer)gl.deleteBuffer(aimBuffer);
       aimRead=aimBuffer=null;
@@ -13424,7 +13545,7 @@ function balanceStep(o,r,w,dt,face,g,vy,speed,imminent){
  // continue its running arc into a jump before the glove comes through.
  w.shoulder=clamp(swayJoint(r,'takeV',w.shoulder,g?0:1,g?24.3:22.4,.872,dt));
  w.paddle=clamp(swayJoint(r,'paddleV',w.paddle,w.shoulder,37,.78,dt));
- let loft=g?0:smooth(.084,.254,r.seconds)*(1.-smooth(.245,.62,r.seconds));
+ let loft=g?0:smooth(.061,.217,r.seconds)*(1.-smooth(.193,.465,r.seconds));
  w.loft=damp(w.loft,loft,20,dt);
  w.wingLag=damp(w.wingLag,smooth(.347,.78,r.seconds)*(1.-imminent),13,dt);
  w.ankleLag=damp(w.ankleLag,w.extend,21.3,dt);
@@ -13436,9 +13557,9 @@ function balanceStep(o,r,w,dt,face,g,vy,speed,imminent){
   w.phase=r.src.phase=cycle;
   r.arranged=true
  }
- let accel=clamp((o.loadX||0)/44,-1.4,1.4)*(1-pressure);
+ let accel=clamp((o.loadX||0)/67,-1.34,1.34)*(1-pressure);
  if(o.exhibit)accel=clamp((speed-r.src.speed)*.29)*face;
- let brake=driving?clamp(-Math.sign(vx)*accel)*smooth(.19,4.7,speed):0;
+ let brake=driving?clamp(-Math.sign(vx)*accel)*smooth(.09,3.34,speed):0;
  let torque=driving?accel:accel*.12;
  let landing=(!r.ground&&g)?clamp(-r.lastY/15):0;
  w.thrust=clamp(swayJoint(r,'driveV',w.thrust,torque,23,.683,dt),-1.42,1.42);
@@ -13455,13 +13576,13 @@ function motionStep(o,dt,type){
  let r=track(o),w=r.dst,x=o.x,face=o.facing===-1?-1:1;
  let state=o.state||o.animState||'',speed=hypot(o.vx||0,o.vz||0),g=o.grounded,vy=o.vy||0;
  Object.assign(r.src,w);
- let turn=type===0?20.3:type===3?8.64:14.3;
+ let turn=type===0?29.4:type===3?8.64:14.3;
  // At sprint speed the planted leg takes the load before the pelvis follows
  // the turn. Keep the facing input responsive even at a complete standstill.
  let steer=face;
  if(!type&&speed>1.2&&g&&o.vx*face<0){
-  steer=face*(1-1.78*smooth(.68,10.2,speed))
-  turn=22.68
+  steer=face*(1-1.47*smooth(1.75,9.5,speed));
+  turn=32.1;
  }
  // Critically damped steering, including the glance through camera on reversal.
  let impulse=w.yaw-steer,ve=(r.turnV||0)+turn*impulse,decay=exp(-turn*dt);
@@ -13471,9 +13592,9 @@ function motionStep(o,dt,type){
  w.speed=damp(w.speed,speed,16,dt);
  let fl=!g&&!o.dead?1:0;
  w.air=type?damp(w.air,fl,g?23:20,dt):clamp(swayJoint(r,'airV',w.air,fl,g?33.1:31.3,.901,dt));
- w.pace=damp(w.pace,smooth(4.1,10.55,speed),8.37,dt);
+ w.pace=damp(w.pace,smooth(4.1,type?10.55:SDR.Kinetics.run,speed),type?8.37:13,dt);
  let walking=smooth(.05,type===0?2.3:.96,speed);
- w.walk=damp(w.walk,walking, g?17:type?7:3.1,dt);
+ w.walk=damp(w.walk,walking,g?(type?17:speed<1.6?35:23):type?7:3.1,dt);
  let dx=hypot(x-r.x-(o.onPlatform?.vx||0)*dt,(o.z||0)-r.z);
  // Anatomical heading follows the feet, not the 2-D side of a sprite.
  // Use the shortest angular path even when passing through 180 degrees.
@@ -13540,9 +13661,9 @@ function motionStep(o,dt,type){
    function project(list){
     if(!list)return;
     for(let i=0;i<list.length;i++){
-     let b=list[i]; if(!b||b.collapsed||b.intact===false)continue;
+     let b=list[i]; if(!b||b.disabled||b.collapsed||b.intact===false)continue;
      let dist=o.y-(b.y+b.h);if(dist<-.027||dist>3.29)continue;
-     let speed=(b.vy||0)-vy,eta=(sqrt(max(0,speed*speed+68*dist))-speed)/34;
+     let eta=SDR.Kinetics.descent(dist,vy,b.vy||0);
      if(eta<0||eta>.169||!SDR.City.overlap(b,(o.z||0)+(o.vz||0)*eta))continue;
      let at=x+eta*((o.vx||0)-(b.vx||0));
      if(at+o.w>b.x+.024&&at<b.x+b.w-.024)imminent=max(imminent,1.-smooth(.025,.169,eta));
@@ -13579,14 +13700,14 @@ function motionStep(o,dt,type){
   const planted=smooth(.005,.216,o.touchTime||0);
   w.fend=damp(w.fend,planted*plant*(o.landingLoad||0)*.951,25,dt);
   w.pressWet=damp(w.pressWet,planted*(o.landWet||0),18.747,dt);
-  w.slidePace=damp(w.slidePace,smooth(.001,.117,o.landSlide||0),34,dt);
+  w.slidePace=damp(w.slidePace,smooth(.001,.11,o.landSlide||0),34,dt);
   balanceStep(o,r,w,dt,face,g,vy,speed,imminent);
   if(w.land>1.21)r.landV=min(0,r.landV);
   w.crouch=damp(w.crouch,o.crouch?1:0,o.crouch?31:18,dt);
   w.slide=damp(w.slide,o.crouch?smooth(1.94,4.2,speed):0,22,dt);
   // The crown is not rigidly attached to the skull; upward acceleration
   // seats the brim and braking lets the fabric overshoot before settling.
-  let delta=clamp(vy-r.lastY,-16.,22.);
+  let delta=clamp(vy-r.lastY,-17.,23.);
   let sway=(w.speed-r.src.speed)*.011+.0032*sin(w.phase*TAU*2)*w.walk;
   r.capV=(r.capV||0)-delta*.022+sway;
   r.capV+=(-w.brim*622-r.capV*19)*dt;
@@ -13596,7 +13717,7 @@ function motionStep(o,dt,type){
   r.foldV=(r.foldV||0)-delta*.812+(.46*sin(w.phase*TAU*2.))*w.walk;
   r.foldV+=(-w.cloth*312-(15+5*(State.weather?.wetness||0))*r.foldV)*dt;
   w.cloth=clamp(w.cloth+r.foldV*dt,-.76,.81);
-  w.rise=damp(w.rise,smooth(-17,14.6,vy),21,dt);
+  w.rise=damp(w.rise,smooth(-20,17.9,vy),27,dt);
   // Height of the nearest oncoming face. The eyes acquire it first;
   // the neck follows with a softer time constant. A far target has no pull.
   let nearX=8.2,aim=0,interest=0;
@@ -13631,7 +13752,7 @@ function motionStep(o,dt,type){
   w.hit=damp(w.hit,o.invulnTimer>1.57?1:0,15,dt);
   // Travel per complete left-to-left stride, including the flight portion of a run.
   let travelSpeed=Math.max(speed,dx/Math.max(.00001,dt));
-  let distance=.857+1.248*smooth(0,5.82,travelSpeed)+1.373*smooth(3.39,10.62,travelSpeed);
+  let distance=.883+1.281*smooth(0,5.72,travelSpeed)+1.152*smooth(3.48,9.69,travelSpeed);
   let prev=floor(w.phase*2);
   if(o.crouch)distance=.872;
   if(!o.dead&&state!=='skid'&&(!o.crouch||speed<=1.96)){
@@ -13804,7 +13925,10 @@ function leg(root,w,side,hip,scale,sw,air,poseTitle,floorY){
  z+=w.wall*(.097*side-.035);
  z=mix(z,side*.174-.059*w.yaw*clamp(w.sway,-1,1),w.skid);
  if(poseTitle)z=.069*side;
- lift*=walk*(1-.791*c);toe*=walk*(1-.65*c);
+ // Load the leading sole while braking. The trailing toe rolls off
+ // rather than freezing halfway through a stride as the speed reaches zero.
+ const press=1-w.brake*(.46+.31*side*w.yaw);
+ lift*=walk*(1-.791*c)*press;toe*=walk*(1-.65*c)*press;
  z=mix(z,.148*side+.073,w.slide);
  toe+=.187*side*w.slide;
  // Analytical two-link solution in the hip plane. The toe arc is included
@@ -19831,7 +19955,7 @@ function stepVents(dt){
    g.pressure-=dt;
    if(P&&!P.dead&&P.vy<=1.32&&abs(P.x+P.w*.5-x)<p.w*.47&&abs(P.y-y)<.198&&abs(P.z-z)<.973&&g.pressure>.413){
      g.pressure=.392;
-     P.grounded=false;P.launched=true;P.vy=16.981;P.onPlatform=null;P.coyoteTimer=0;P.jumpStyle='bound';P.jumpCut=0;
+     SDR.Kinetics.launch(P,16.981*SDR.Kinetics.launchScale);
      SDR.Events.emit('player:jump',{pos:[x,y,z],style:'spring',powerState:State.powerState});
      City.sound('steam',[x,y,z],.535,1.33,{at:.053});
    }
@@ -21076,7 +21200,7 @@ City.overlap=function(o,z,r=.224){
 };
 City.walk=function(p,dt,move,traction,input){
   const px=p.x+p.w*.5,pz=p.z||0,q=this.bay(px,.32);p.approachX=px;
-  const recede=-(input.depth||0),amount=abs(recede)>.115?recede:0;
+  const recede=-(input.depth||0),amount=abs(recede)>.05?recede:0;
   p.homePier=q;
   let neutral=State.mode!=='playing'||p.grab||p.winAnim||p.dead;
   let race=!!input.sprintHeld;
@@ -21106,15 +21230,17 @@ City.walk=function(p,dt,move,traction,input){
   maxBack=this.liftLimits(p,q,maxBack);
   let edge=!q?.pass&&(State.boss?.active||State.levelIndex===2&&px>96);
   if(edge){maxBack=-.937;barrier=.937}
-  // A light detent along the main paving. Releasing the depth direction
-  // in a lane never pulls you back through a pipe or a descending load.
-  if(!amount&&abs(pz)<1.15&&abs(v)<1.31&&!q)speed=clamp(-pz*(abs(vx)>1?6.82:3.87),-2.36,2.36);
-  let pull=p.grounded?(speed?31:43)*(traction+.14):speed?19.:11.;
-  if(p.ejected>0)pull=37.77;
-  let a=clamp((speed-v)*21,-pull,pull);
-  p.driveZ=damp(p.driveZ||0,a,23.,dt);
+  // Brake in the lane the player chose. No spring-to-centre force on
+  // released input: a stopped boot stays where it landed. The hoist's
+  // deliberate ejection has a separate, travelled-distance detent.
+  const brake=Math.abs(speed)<.001||v*speed<0;
+  const press=p.grounded?(brake?80:54)*(.76+.24*traction):(brake?32:24);
+  const pull=p.ejected>0?37.77:press;
+  const force=Math.sign(speed-v)*pull;
+  if((p.driveZ||0)*force<=0)p.driveZ=.5*force;
+  p.driveZ=damp(p.driveZ,force,p.grounded?98:53,dt);
   let next=v+p.driveZ*dt;
-  if((v-speed)*(next-speed)<=0&&abs(next-speed)<.246){
+  if((v-speed)*(next-speed)<=0){
     next=speed;p.driveZ=0
   }
   let z=clamp(pz+(next+v)*dt*.5,maxBack,barrier);
@@ -21589,7 +21715,7 @@ City.touchHot=function(p,dt){
     this.spark(feet,[1,.47,.17],4)
  }
  if(p.heatUnder<.281)return;
- p.heatUnder=0;p.grounded=false;p.onPlatform=null;p.launchVy=p.vy=10.17;
+ p.heatUnder=0;p.grounded=false;p.onPlatform=null;p.launchVy=p.vy=10.17*SDR.Kinetics.launchScale;
  p.coyoteTimer=.144;p.jumpCut=0;p.vx+=x<hot.pos[0]?-.812:.812;
  p.jumpStyle='hop';p.flightTime=0;p.jumpSpin=0;p.chainTime=0;p.committed=true;
  p.stompTimer=.048;p.toeTime=.106;
@@ -23856,9 +23982,8 @@ function boil7(v,p,power){
  v.vol*=.49;
 }
 function vent7(p,q,sys){
- p.ledge=null;p.grounded=false;p.launched=true;p.onPlatform=p.springPad=null;
- p.coyoteTimer=p.jumpCut=p.jumpBufferTimer=p.heelTime=p.stumble=0;
- p.vy=p.launchVy=16.743+q.power*2.516;p.jumpStyle='bound';p.flightTime=0;p.arcStart=p.y;
+ p.ledge=null;p.stumble=0;
+ SDR.Kinetics.launch(p,(16.743+q.power*2.516)*SDR.Kinetics.launchScale);
  p.committed=true;p.jumpSpin=0;p.arcSpeed=abs(p.vx);p.renewJet=sys.life+1.163;
  p.dampTread=1.;q.spent=true;
  const at=[p.x+.5*p.w,p.y+.122,p.z||0];
@@ -24324,7 +24449,7 @@ SDR.Events.on('player:land',e=>{
  if(!p||!e?.pos||!(e.impactSpeed>5.47))return;
  let a=atan2(p.vx||p.facing,p.vz||0),load=clamp(e.impactSpeed*.086,.5,1.461);
  for(let i of [-1,1])trackSole7({pos:add(e.pos,[i*cos(a)*.106,0,-i*sin(a)*.106]),foot:i,material:e.material},load);
- if(e.impactSpeed>17.75&&State.shift)State.shift.falls++;
+ if(e.impactSpeed>SDR.Kinetics.hardFall&&State.shift)State.shift.falls++;
 });
 SDR.Events.on('surface:spill',e=>{
  let p=State.player,g=State.shift;
@@ -26608,7 +26733,7 @@ function relayDraw7(g,alpha){
   // (warm start, solve with soft bias, integrate, relax), restitution last. Everything below runs on
   // preallocated typed arrays; only spawning allocates.
 
-  const GRAVITY_BODY = -30.0;            // between the player's rise (-26.5) and fall (-34)
+  const GRAVITY_BODY = -30.0;            // Loose debris, independent of the runner.
   const SUB_FINE = 8, SUB_BUSY = 4, BUSY = 260; // more substeps while few contacts are live (tall stacks), fewer in a big pile
   const HMAX_V = 32, HMAX_F = 44, HMAX_D = 12;
   const KIN = RBD_POOL_SIZE;             // solver slot of the static world; KIN+1.. are moving platforms
@@ -30737,10 +30862,7 @@ void main(){
           const launch=m.launchVel*jumpBoost*(1.-.057*M.smoothstep(.67,1.17,q));
           const capTopY=_capSurface(m,px);
           player.y=capTopY+.007;
-          player.vy=launch;
-          player.springPad=null;
-          player.jumpBufferTimer=player.coyoteTimer=player.jumpCut=0;
-          player.launched=true;player.grounded=false;
+          SDR.Kinetics.launch(player,launch*SDR.Kinetics.launchScale);
           m.compVel=-3.4;
           m.glowPulse=1.;
           m.cooldown=.191;
@@ -31515,7 +31637,7 @@ void main(){
         let b=_capSurface(m,m.pos[0]);
         if(b>top+.057)continue;
         let down=Math.min(0,vy);
-        let t=via+(down+Math.sqrt(Math.max(0,down*down+68*(top-b))))/34;
+        let t=via+SDR.Kinetics.descent(top-b,down);
         if(t<-.022||t>left||Math.abs(x+vx*t-m.pos[0])>m.capRadius*1.087+.082)continue;
         h=_capSurface(m,x+t*vx);closest=m;left=t;
       }
@@ -34620,8 +34742,9 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       makeQuestion('l1_q2', 72, 5.2, 'flower'),
       // Mid-chasm pillar bonus coin block
       makeQuestion('l1_q3', 87, 5.8, 'coin'),
-      // Finale deck reinforcement power-up
-      makeQuestion('l1_q4', 96.5, 5.2, 'mushroom')
+      // Reserve a boot-width of headroom beside the pipe, even when
+      // powered up. A late landing here must allow a standing jump.
+      makeQuestion('l1_q4', 96.0, 5.2, 'mushroom')
     ];
 
     const pipes = [
@@ -36259,25 +36382,14 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
   const PLAYER_BIG_H = 1.52;
   const PLAYER_CROUCH_H = 1.02;
 
-  const WALK_MAX_SPEED = 7.4;
-  const SPRINT_MAX_SPEED = 10.6;
-  const GROUND_ACCEL = 42.0;
-  const AIR_ACCEL = 26.0;
-  const SKID_DECEL = 64.0;
-  const GROUND_FRICTION = 34.0;
-  const AIR_DRAG = 3.8;
-
-  const JUMP_VEL = 14.91;
-  const JUMP_SPRINT_BONUS = 0.65;
-  const JUMP_CUT_MULT = 0.52;
-  const GRAVITY_RISE = -26.5;
-  const GRAVITY_APEX = -15.5;
-  const GRAVITY_FALL = -34.0;
-  const APEX_VEL_THRESH = 2.2;
-  const MAX_FALL_SPEED = -24.5;
-
-  const COYOTE_TIME = 0.12;
-  const JUMP_BUFFER_TIME = 0.15;
+  const K = SDR.Kinetics;
+  const WALK_MAX_SPEED = K.walk, SPRINT_MAX_SPEED = K.run;
+  const JUMP_VEL = 16.97, JUMP_SPRINT_BONUS = 2.17;
+  const JUMP_CUT_MULT = .405, CUT_TIME = 5/120;
+  const COYOTE_TIME = .115, JUMP_BUFFER_TIME = .133;
+  // Debris, falling enemies and the two non-interactive sequences keep
+  // their own clock. Only the live runner uses the tuned gravity pair.
+  const GRAVITY_FALL = -34, MAX_FALL_SPEED = -24.5;
   const INVULN_DURATION = 1.8;
   const DEATH_RESPAWN_TIME = 1.45;
 
@@ -36684,7 +36796,9 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       stompTimer: 0,
       deathTimer: 0,
       skidParticleTimer: 0,
-      loadX:0, slip:0, motor:0, hurtLock:0,
+      loadX:0, slip:0, motor:0, driveZ:0, hurtLock:0,
+      canTrim:false, tapPending:false, jumpCut:0, jumpBrake:0, linkTurn:false,
+      liftX:0, liftY:0, inherited:0, flightTime:0, coilHold:0, coilSpeed:0,
       footstepTimer: 0,
       surfaceMaterial: floor?.material || 'stone_cut',
       prevX: sx,
@@ -37064,27 +37178,90 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
   // 6. Tactile Dario-Grade Player Controller
   // ============================================================================
 
-  // The controller is a traction-limited motor. Unweight the old foot before
-  // driving the other way. Integrating a load (not lerping position) makes the
-  // stopping distance vary with speed, grip and slope speed, without adding
-  // a dead frame between a button press and the runner's first movement.
-  function motor(p,target,pull,rate,dt) {
-    const diff=target-p.vx;let a=p.motor||0;
-    const sign=Math.sign(diff);
-    if(Math.abs(diff)<1e-6){
-      p.motor=0;return;
+  // Approach a velocity through acceleration, never by smoothing the
+  // character's position. A new push loads the foot on the very first
+  // step. Don't store thrust against a target or through a reversal.
+  function drive(p,target,pull,response,dt){
+    const gap=target-p.vx;
+    if(Math.abs(gap)<1e-6){ p.vx=target;p.motor=0;return }
+    const force=Math.sign(gap)*pull;
+    let a=p.motor||0;
+    if(a*force<=0)a=force*.48;
+    const blend=1-Math.exp(-response*dt);
+    const next=a+(force-a)*blend;
+    const dv=force*dt+(a-force)*blend/response;
+    if(Math.abs(dv)>=Math.abs(gap)){
+      p.vx=target;p.motor=0;
+    }else{
+      p.vx+=dv;p.motor=next;
     }
-    if(a*sign<0)a*=.11;
-    const force=sign*pull;
-    const response=1-Math.exp(-rate*dt);
-    a+=(force-a)*response;
-    let dv=a*dt;
-    if(Math.abs(dv)>=Math.abs(diff)){dv=diff;a=0}
-    p.vx+=dv;
-    p.motor=a;
   }
-    // Footwork at 120 Hz. A jump is a single takeoff impulse; the player
-  // can trim an ordinary arc, not rewind a committed rotation in mid-air.
+
+  function travel(p,move,run,traction,grip,wet,dt) {
+    const before=p.vx,speed=Math.abs(before),dir=Math.sign(move),load=Math.abs(move);
+    const limit=run?SPRINT_MAX_SPEED:WALK_MAX_SPEED;
+    const target=move*limit,reverse=move*before<0;
+    const k=M.smoothstep(0,limit,speed);
+    p.hurtLock=Math.max(0,(p.hurtLock||0)-dt);
+    const control=1-.74*M.smoothstep(.002,.141,p.hurtLock);
+    const plant=(.78+.22*traction)*(1-.076*M.smoothstep(0,.068,p.landSlide||0));
+    let sliding=false;
+    if(p.grounded && !p.springPad){
+      if(p.crouch){
+        // The recent upright pace is kept separately for a deliberate
+        // long jump. Merely pressing Duck must not turn into a slide.
+        drive(p,move*1.62,(speed>1.7?77:49)*plant,93,dt);
+        if(move&&speed<1.82)p.facing=dir;
+      }else if(!move){
+        // Short, firm heel plant. Speed still matters: a sprint takes
+        // more space to settle than a precision step, even on dry stone.
+        drive(p,0,(105-13*k)*plant,132,dt);
+      }else{
+        p.facing=dir;
+        if(reverse){
+          sliding=speed>2.35;
+          const brace=(122-9*k)*(.76+.24*load)*plant;
+          drive(p,target,brace*control,144,dt);
+        }else if(speed>Math.abs(target)){
+          drive(p,target,63*plant,96,dt);
+        }else{
+          const push=(71-27*k)*(.61+.39*load)*(.71+.29*grip);
+          drive(p,target,push*control,88,dt);
+        }
+      }
+      if(sliding){
+        p.skidParticleTimer-=dt;
+        if(p.skidParticleTimer<=0){
+          p.skidParticleTimer=.074;
+          const at=[p.x+p.w*.5+Math.sign(before)*.155,p.y+.037,p.z];
+          const splash=wet>.52||p.surfaceMaterial==='water_puddle';
+          _burst(splash?'puddle_splash':'footstep_dust',at,splash?4:3,
+            {speed:1.56+.142*speed,scale:.62,dir:Math.sign(before),material:p.surfaceMaterial});
+        }
+      }
+    }else{
+      // Air has no ground friction. Steering changes velocity, not the
+      // trajectory instantaneously. Let lifts and vaults carry through.
+      const carry=M.smoothstep(.008,.16,p.inherited||0);
+      const steering=(.54+.46*load)*(reverse?45:31)*control;
+      if(move)p.facing=dir;
+      if(!move){
+        const neutral=(18.7+7.9*M.smoothstep(-2,14,-p.vy))*(1-.72*carry);
+        drive(p,0,neutral*control,42,dt);
+      }else if(!reverse&&speed>=Math.abs(target)){
+        const drag=load<.98?18.2:8.1;
+        drive(p,target,drag*(1-.92*carry),50,dt);
+      }else{
+        drive(p,target,steering,66,dt);
+      }
+    }
+    if(!sliding)p.skidParticleTimer=Math.max(0,p.skidParticleTimer-dt);
+    const force=(p.vx-before)/dt;
+    p.loadX=M.damp(p.loadX||0,force,35,dt);
+    p.slip=M.damp(p.slip||0,sliding?speed/SPRINT_MAX_SPEED:0,sliding?43:17,dt);
+    return sliding;
+  }
+
   function _soleType(p){
     const material=p.surfaceMaterial||'stone_cut';
     let wet=Math.max(M.clamp(State.weather?.wetness||0,0,1),SDR.City.soak(p.x+p.w*.5,p.y,p.z||0));
@@ -37095,9 +37272,11 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     let film=wet*(iron?1:wood?.784:soil?.676:.881);
     return {bed,soft,film,wet,material}
   }
-  function _toeOff(p,slide,move){
+  function _toeOff(p,inheritedY){
     let speed=Math.hypot(p.vx,p.vz||0),dir=Math.sign(p.vx)||p.facing;
-    let wind=!!Input.crouchHeld,fast=speed>3.46;
+    const wind=!!Input.crouchHeld;
+    const carry=Math.max(speed,Math.min(SPRINT_MAX_SPEED,p.coilSpeed||0));
+    const fast=speed>3.46||wind&&p.coilHold>0&&carry>4.6;
     const same=dir===p.lastLead&&p.chainTime>0,charged=wind&&(p.coilTime||0)>.183;
     p.runChain=!wind&&same&&speed>4.99?(p.runChain||0)%3+1:1;
     let flip=p.runChain===3||wind&&!fast,reach=wind&&fast;
@@ -37107,7 +37286,11 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     const style=reach?'vault':flip?(wind?'spring':'flip'):p.runChain===2?'bound':
       speed>8.04?'stride':fast?'leap':'rise';
     p.jumpStyle=style;p.lastLead=dir;p.arcSpeed=speed;p.flightTime=0;p.arcStart=p.y;
-    p.jumpSpin=flip?(wind?-1:1):0;p.committed=flip||reach;p.chainTime=0;
+    // A chain can change the pose, never the height or reach of the
+    // next ordinary press. A short third tap still produces a short hop.
+    p.jumpSpin=flip&&wind?-1:0;p.linkTurn=flip&&!wind;
+    p.committed=flip&&wind||reach;p.chainTime=0;
+    p.canTrim=!p.committed;
     let ground=_soleType(p);
     const hoist=SDR.City.car;
     if(hoist&&p.onPlatform===hoist&&Input.depth<-.201&&hoist.phase===3){
@@ -37119,21 +37302,20 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     if(reach){
       // The low clearance jump converts vertical lift into carry. Use the
       // pre-crouch speed for 120 ms so a roll of the thumb is forgiving.
-      const carry=Math.max(speed,Math.min(10.6,p.coilSpeed||0));
-      let impulse=M.clamp(4.52+carry*.903,9.382,13.814);
-      if(Math.abs(p.vz||0)<Math.abs(p.vx)*1.37){
-        p.vx=dir*impulse;p.inherited=.513;p.motor=0
-      }else p.vz=Math.sign(p.vz)*Math.min(impulse,.948*9.1);
-      p.vy=10.73+.083*carry;p.jumpCoast=.486;
-    }else{
-      if(flip)p.vy+=wind?(charged?2.793:1.717):1.452;
-      if(style==='bound')p.vy+=.631;
-      p.jumpCoast=0
+      const impulse=M.clamp(5.84+carry*.895,9.21,14.37);
+      const coiled=p.coilHold>0&&p.coilSpeed>speed;
+      const dx=coiled?p.coilX:p.vx,dz=coiled?p.coilZ:p.vz||0;
+      if(Math.abs(dz)<Math.abs(dx)*1.37){
+        p.vx=Math.sign(dx)*impulse;p.inherited=.513;p.motor=0
+      }else p.vz=Math.sign(dz)*Math.min(impulse,.948*9.1);
+      p.vy=13.55+.164*Math.min(carry,SPRINT_MAX_SPEED)+inheritedY;
+    }else if(flip&&wind){
+      p.vy+=charged?4.09:2.71;
     }
     if(wind&&p.crouch){
       p.crouch=false;_syncPlayerDimensions(p,true);
     }
-    p.launchVy=p.vy;p.coilTime=0;
+    p.launchVy=p.vy;p.coilTime=p.coilHold=p.coilSpeed=0;
     p.arcBeat=0;p.spinner=0;p.toeTime=.092;
     if(p.z< -1.43)SDR.City.press?.([p.x+p.w*.5,p.y,p.z],.46);
     if(ground.film>.366&&reach)_burst('puddle_splash',[p.x+p.w*.5,p.y+.036,p.z],9,{speed:3.1,scale:.58});
@@ -37144,13 +37326,12 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     p.chainTime=Math.max(0,(p.chainTime||0)-dt);
     p.touchTime=Math.max(0,(p.touchTime||0)-dt);
     p.toeTime=Math.max(0,(p.toeTime||0)-dt);
-    p.jumpCoast=Math.max(0,(p.jumpCoast||0)-dt);
     p.landSlide=Math.max(0,(p.landSlide||0)-dt);
     if(p.grounded){
-      p.committed=false;p.jumpSpin=0;p.spinner=0;p.flightTime=0;
+      p.committed=p.canTrim=p.tapPending=p.linkTurn=false;p.jumpSpin=0;p.spinner=0;p.flightTime=0;
       if(!Input.crouchHeld){
         p.coilTime=0;p.coilSpeed=Math.hypot(p.vx,p.vz||0);
-        p.coilHold=.126
+        p.coilHold=.126;p.coilX=p.vx;p.coilZ=p.vz||0;
       }else{
         p.coilTime=(p.coilTime||0)+dt;p.coilHold=Math.max(0,(p.coilHold||0)-dt);
         if(!p.coilHold)p.coilSpeed=0
@@ -37158,11 +37339,12 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     }else{
       p.flightTime=(p.flightTime||0)+dt;
       const f=p.flightTime;
+      if(p.linkTurn&&(!Input.jumpHeld||p.vy<0||p.jumpCut||p.launched))p.linkTurn=false;
+      if(p.linkTurn&&f>=.133){p.jumpSpin=1;p.linkTurn=false}
       if(p.jumpSpin){
-        // In the absence of an external torque, angular momentum stays
-        // constant: pull the limbs in for the fast part, open at extension.
-        if(f<.164&&p.vy<-.1)p.jumpSpin=0;
-        p.arcBeat=M.smoothstep(.078,(p.launchVy||15)*.0422+.039,f);
+        if(f<.202&&p.vy<-.1)p.jumpSpin=0;
+        const start=p.jumpSpin<0?.052:.143;
+        p.arcBeat=M.smoothstep(start,start+.022*(p.launchVy||17),f);
         p.spinner=p.jumpSpin*p.arcBeat;
       }
     }
@@ -37170,21 +37352,25 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
   function _loadSole(p,lPos,report,vx){
     let {bed,soft,film,wet,material}=_soleType(p);
     let v=report.impactSpeed,pace=Math.hypot(vx,p.vz||0);
-    let tr=M.smoothstep(2.27,11.2,pace),hard=M.smoothstep(5.5,21.2,v);
+    let tr=M.smoothstep(2.27,SPRINT_MAX_SPEED,pace),hard=M.smoothstep(6.8,25.9,v);
     let heavy=State.powerState?1.131:1., transfer=tr*(.76+.24*hard);
     let slip=film*(1.-.535*soft),damp=1.-.41*soft;
     p.landBed=bed;p.landCushion=soft;p.landStyle=p.jumpStyle||'drop';p.landPace=pace;
     p.landingSpeed=v;p.landWet=film;
     p.touchTime=.266+.081*soft+.039*tr;
-    p.landSlide=transfer*(.016+.196*slip);
-    p.landingLoad=M.clamp((v*.064+.16*transfer)*(.766+.276*soft)*heavy,.16,1.53);
+    p.landSlide=transfer*(.009+.052*slip);
+    p.landingLoad=M.clamp((v*.051+.16*transfer)*(.766+.276*soft)*heavy,.16,1.53);
     p.chainTime=v>6.26?.229:.121;
     if(p.jumpStyle==='vault')p.runChain=1;
-    p.jumpStyle='';p.jumpSpin=0;p.committed=false;
-    // Resolve tangential loss separately from the normal impact.
-    // A planted heel ploughs into soil. On a wet metal plate it skates.
-    const spend=1.-(.014+.056*soft+.013*hard)*(1.-.62*slip)*hard;
-    p.vx*=spend;p.vz=(p.vz||0)*spend;
+    p.jumpStyle='';p.jumpSpin=p.spinner=0;
+    p.committed=p.canTrim=p.linkTurn=false;
+    p.inherited=p.motor=p.driveZ=0;
+    // Resolve the landing along each axis. Keep a running stride if
+    // the player is driving through it; plant if braking or steering back.
+    const spend=1-(.012+.04*soft+.012*hard)*(1-.5*slip)*hard;
+    const brace=1-(.24+.26*hard)*(1-.23*slip);
+    p.vx*=spend*(Input.moveX*p.vx>.015?1:brace);
+    p.vz=(p.vz||0)*spend*(Input.depth*p.vz<-.015?1:brace);
     if(hard>.23){
       _addShake(M.clamp((.053+.296*hard+.036*transfer)*(.64+.36*damp)*heavy,.046,.355));
     }
@@ -37194,9 +37380,9 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       const spray=film>.315?'puddle_splash':'footstep_dust';
       _burst(spray,loc,n,{speed:1.136+2.33*hard+tr*1.181,scale:.53+.229*hard,dir:-Math.sign(p.vx),material});
     }
-    if(v>17.7&&pace>3.06&&!p.heelTime){
+    if(v>K.hardFall&&pace>3.06&&!p.heelTime){
       p.stumble=.37;p.tripDir=Math.sign(vx)||p.facing;
-      p.vx*=1-M.clamp((v-17)*.009,.013,.074);parkEvent(p,'stumble');
+      p.vx*=1-M.clamp((v-K.hardFall)*.009,.013,.074);parkEvent(p,'stumble');
     }
     SDR.City.press?.(lPos,p.landingLoad*1.104);
     SDR.City.stamp?.(p,lPos,hard,bed);
@@ -37214,8 +37400,8 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     if(p.grounded||p.grab||p.dead||p.springPad||p.stompTimer>0||p.winAnim){
       p.heelTime=0;
     }else if(!p.heelTime&&edges&&down&&!p.duckLatch&&!p.jumpSpin&&!p.launched&&
-       (p.flightTime||0)>.106&&p.vy>-18.71&&p.vy<14.11){
-      p.jumpStyle='drive';p.heelTime=.0001;p.jumpCoast=0;p.jumpCut=0;p.committed=true;
+       (p.flightTime||0)>.106&&p.vy> -23.42&&p.vy<16.61){
+      p.jumpStyle='drive';p.heelTime=.0001;p.linkTurn=p.canTrim=false;p.jumpCut=0;p.committed=true;
       p.chainTime=0;p.coyoteTimer=0;p.jumpBufferTimer=0;
       let at=[p.x+p.w*.5,p.y+p.h*.617,p.z];
       SDR.City.sound('cloth',at,.359,1.278,{at:.026,gap:.156});
@@ -37228,7 +37414,7 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     const t=p.heelTime,k=M.smoothstep(.057,.153,t);
     p.vx*=Math.exp(-dt*(4.711-.826*k));p.vz*=Math.exp(-dt*3.465);
     p.vy-=dt*(k*57.7+Math.max(0,p.vy)*12.618);
-    p.vy=Math.max(-23.886,p.vy)
+    p.vy=Math.max(-K.terminal,p.vy)
   }
   function _treadImpact(p,pos,energy,bed) {
     const C=SDR.City,L=State.level,x=pos[0],y=p.y,z=pos[2];
@@ -37278,82 +37464,6 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     Events.emit('player:thump',{pos,force,broken,bed})
   }
 
-  function travel(p,move,run,traction,grip,wet,dt) {
-    const speed=Math.abs(p.vx),dir=Math.sign(move),load=Math.abs(move);
-    const target=move*(run?SPRINT_MAX_SPEED:WALK_MAX_SPEED);
-    const reverse=p.vx*dir<0;
-    let sliding=false;
-    p.hurtLock=Math.max(0,(p.hurtLock||0)-dt);
-    const skate=M.smoothstep(.001,.159,p.landSlide||0);
-    const power=(1-.73*M.smoothstep(.004,.124,p.hurtLock))*(1.-.42*skate);
-    const before=p.vx;
-    if(p.grounded){
-      if(p.crouch){
-        const drag=speed>1.81?GROUND_FRICTION*(.643+.146*(speed/10.6))*traction:18.6*grip;
-        motor(p,move*1.75,drag,68,dt);
-        if(move&&speed<1.82)p.facing=dir;
-      }else if(!move){
-        // A coasting stride ends with the heel planted, not a slow glide.
-        const drag=GROUND_FRICTION*(1.244-.31*M.smoothstep(1.61,9.6,speed));
-        motor(p,0,drag*traction*(1.-.61*skate),59.,dt);
-      }else{
-        p.facing=dir;
-        sliding=reverse&&speed>1.61;
-        const k=M.clamp(speed/(run?SPRINT_MAX_SPEED:WALK_MAX_SPEED),0,1);
-        if(reverse){
-          // Brake hardest as weight reaches the forward heel. The character
-          // controller and the animation both see the same physical slip.
-          const brake=SKID_DECEL*(.856+.142*Math.sin(k*Math.PI))*(.72+.28*load)*grip;
-          motor(p,target,brake*power,53,dt);
-        }else if(speed>Math.abs(target)){
-          // Releasing Run should carry you into a jog instead of clamping vx.
-          const shed=(22.8+4.9*(1-load))*traction;
-          motor(p,target,shed,41,dt);
-        }else{
-          const gearing=1.219-.477*M.smoothstep(.38,1.,k);
-          const thrust=GROUND_ACCEL*gearing*(.688+.312*load)*grip*power;
-          motor(p,target,thrust,48,dt);
-        }
-        if(sliding){
-          p.skidParticleTimer-=dt;
-          if(p.skidParticleTimer<=0){
-            p.skidParticleTimer=.051;
-            const at=[p.x+p.w*.5+Math.sign(before)*.155,p.y+.037,p.z];
-            if(wet>.52||p.surfaceMaterial==='water_puddle'){
-              _burst('puddle_splash',at,5,{speed:2.46+.139*speed,scale:.67});
-            }else{
-              _burst('footstep_dust',at,4,{speed:1.75+.103*speed,scale:.71,
-                dir:Math.sign(before),material:p.surfaceMaterial});
-            }
-          }
-        }
-      }
-    }else{
-      // Take platform velocity into flight. A gentle input cannot instantly
-      // scale down the speed inherited from a launch or moving platform.
-      if(move){
-        p.facing=dir;
-        if(!reverse&&speed>=Math.abs(target)){
-          p.motor=0;
-          const drift=(1.-load)*AIR_DRAG*(p.inherited>0?.08:.57);
-          p.vx-=dir*Math.min(drift*dt,speed-Math.abs(target));
-        }else{
-          const authority=(.42+.58*load)*(reverse?.92:1.04);
-          motor(p,target,power*authority*AIR_ACCEL,66,dt);
-        }
-      }else{
-        const drag=AIR_DRAG*(.63+.37*M.smoothstep(1,10,speed))*(p.inherited>0?.16:1);
-        p.motor=0;p.vx-=Math.sign(p.vx)*Math.min(speed,drag*dt);
-      }
-    }
-    if(!sliding)p.skidParticleTimer=Math.max(0,p.skidParticleTimer-dt);
-    const force=(p.vx-before)/dt;
-    p.loadX=M.damp(p.loadX||0,force,29,dt);
-    p.slip=M.damp(p.slip||0,sliding?speed/SPRINT_MAX_SPEED:0,sliding?34:13,dt);
-    return sliding;
-  }
-
-
   // Hands solve against the *real* edge (including a translating platform).
   // Plant the heel above the sill before crossing its face. Never climb
   // through a ceiling, an open shaft, the back face or the locked arena.
@@ -37377,12 +37487,10 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     return true;
   }
   function kickAway(p,dir){
-    p.ledge=null;p.climbCool=.237;p.wallTime=0;p.wallSide=0;p.jumpCut=0;
-    p.vx=-dir*7.74;p.vy=12.46;p.facing=-dir;p.vz*=.39;p.motor=0;
-    p.grounded=false;p.onPlatform=null;p.inherited=.237;p.wallTurn=.152;
-    p.coyoteTimer=p.jumpBufferTimer=0;p.jumpStyle='bound';p.arcStart=p.y;
-    p.arcSpeed=7.74;p.launchVy=p.vy;p.flightTime=0;p.launched=true;p.committed=true;
-    p.jumpSpin=p.heelTime=p.spinner=0;
+    K.launch(p,15.44);
+    p.ledge=null;p.climbCool=.237;p.wallTime=0;p.wallSide=0;
+    p.vx=-dir*7.74;p.facing=-dir;p.vz*=.39;
+    p.inherited=.237;p.wallTurn=.152;p.arcSpeed=7.74;p.committed=true;
     parkEvent(p,'kick');Events.emit('player:jump',{style:'wall',pos:[p.x+.36,p.y,p.z]});
   }
   function climbStep(p,dt,edges){
@@ -37417,7 +37525,7 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     p.coyoteTimer=p.jumpBufferTimer=0;
     if(t>=1){
       p.ledge=null;p.grounded=true;p.onPlatform=b.vx!==undefined?b:null;
-      p.vx=d*(a.vault?a.carry*.816:Math.max(0,held)*3.69);p.motor=0;
+      p.vx=d*Math.max(0,held)*(a.vault?a.carry*.816:3.69);p.motor=0;
       p.climbCool=.13;p.toeTime=.043;p.touchTime=.116;
       if(a.link)p.jumpBufferTimer=.113;
       p.surfaceMaterial=b.material||'stone_cut';
@@ -37438,7 +37546,7 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       p.ledge={block:b,d,drop:rise,time:0,phase:0,one,vault,carry:pace,
        duration:vault?.244:one?.344:.291,grab:vault?.001:one?.179:.115,pull:vault?.0001:0};
       p.grounded=false;p.onPlatform=null;p.motor=p.vx=p.vy=p.vz=p.coyoteTimer=p.jumpBufferTimer=p.jumpCut=0;
-      p.jumpSpin=p.spinner=p.wallTime=p.heelTime=0;p.wallSide=0;p.facing=d;
+      p.jumpSpin=p.spinner=p.wallTime=p.heelTime=0;p.canTrim=p.linkTurn=false;p.wallSide=0;p.facing=d;
       parkEvent(p,vault?'vault':'catch',{oneHand:one,edge:b.id});return true;
     }
     if(!p.grounded&&vy<-.51&&rise>.62*p.h&&b.h>1.1){
@@ -37516,7 +37624,7 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     const wetness = Math.max(State.weather?.wetness||0,film);
 
     // Input extraction
-    const moveX = p.wallTurn>0 ? Math.sign(p.facing)*.63 : Math.abs(Input.moveX) > 0.08 ? M.clamp(Input.moveX, -1, 1) : 0;
+    const moveX = p.wallTurn>0 ? Math.sign(p.facing)*.63 : Math.abs(Input.moveX) > .03 ? M.clamp(Input.moveX, -1, 1) : 0;
     const wantSprint = !!Input.sprintHeld;
     _articulate(p,dt);
     const wantCrouch = !!Input.crouchHeld && p.grounded;
@@ -37551,15 +37659,19 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
 
     // Execute buffered / coyote jump!
     if (!p.springPad && p.jumpBufferTimer > 0 && p.coyoteTimer > 0) {
-      const runBonus = Math.min(JUMP_SPRINT_BONUS, Math.abs(p.vx) * 0.06);
+      // Use speed earned before leaving the ground, not the state of
+      // the sprint key. A moving lift contributes its impulse only once.
+      const stride=M.smoothstep(.45,SPRINT_MAX_SPEED*.944,Math.abs(p.vx));
+      const runBonus=JUMP_SPRINT_BONUS*stride*stride;
       // Momentum is relative to the surface; a descending support cannot
       // pull the jumper into the pit or create a second coyote boost.
       const inheritedX=M.clamp((p.liftX||0)*.84,-3.1,3.1);
       const inheritedY=M.clamp((p.liftY||0)*((p.liftY||0)>0?.78:.33),-1.34,1.83);
       p.vx+=inheritedX; p.vy = JUMP_VEL + runBonus + inheritedY;
       p.inherited=Math.abs(inheritedX)>.1?.32:0;p.liftX=p.liftY=0;
-      const style=_toeOff(p,isSkidding,moveX);
-      p.jumpCut=!Input.jumpHeld&&!p.committed?p.vy*(1-JUMP_CUT_MULT):0;
+      p.motor=0;
+      const style=_toeOff(p,inheritedY);
+      p.jumpCut=0;p.tapPending=!Input.jumpHeld&&p.canTrim;
       p.jumpBrake=0;
       p.grounded = false;
       p.onPlatform = null;
@@ -37576,24 +37688,30 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       Events.emit('player:jump', { pos: jPos, powerState: State.powerState,style });
     }
 
-    // Distribute a released jump's braking impulse across a short, smooth
-    // interval instead of instantly halving its vertical velocity. Springs
-    // and the recoil from a stomp retain their authored trajectories.
-    if(edges && Input.jumpReleased && p.vy>2.8 && !p.launched && !p.committed && !p.jumpCut && p.stompTimer<=0){
-      if((p.flightTime||0)<.164)p.jumpStyle='hop';
+    // Release trims a self-powered climb only. Apply the brake over
+    // about five substeps; it cannot cut a bounce or steam launch.
+    // A buffered tap, even between physics ticks, gets the same first
+    // 1/60 s of lift as a one-frame press. Never swallow a quick hop.
+    if(!Input.jumpHeld&&p.canTrim)p.tapPending=true;
+    if(p.tapPending&&p.flightTime>=1/60-1e-6&&p.canTrim&&
+       p.vy>1.35&&!p.launched&&!p.jumpCut){
+      p.tapPending=false;
+      if(p.flightTime<.142)p.jumpStyle='hop';
       p.jumpCut=p.vy*(1-JUMP_CUT_MULT);p.jumpBrake=0;
     }
     if(p.jumpCut>0&&!p.launched&&p.vy>0){
-      const t=p.jumpBrake||0, next=Math.min(1,t+dt/.064);
+      p.canTrim=p.linkTurn=false;
+      const t=p.jumpBrake||0,next=Math.min(1,t+dt/CUT_TIME);
       p.vy-=p.jumpCut*(M.smoothstep(0,1,next)-M.smoothstep(0,1,t));
       p.jumpBrake=next;
       if(next>=1)p.jumpCut=0;
     }else p.jumpCut=0;
-    // A smooth gravity envelope prevents an acceleration kink at the apex.
-    const baseG=M.lerp(GRAVITY_FALL,GRAVITY_RISE,M.smoothstep(-.56,.56,p.vy));
-    const apex=Input.jumpHeld&&!p.grounded?1-M.smoothstep(APEX_VEL_THRESH*.54,APEX_VEL_THRESH*1.57,Math.abs(p.vy)):0;
-    const grav=M.lerp(baseG,GRAVITY_APEX,apex)*(p.jumpCoast>0?.92:1);
-    p.vy = Math.max(MAX_FALL_SPEED, p.vy + grav * dt);
+
+    // Continuous acceleration through the crown. Holding jump preserves
+    // the takeoff impulse but cannot suspend the runner at the apex.
+    const gravity=M.lerp(K.fallG,K.riseG,M.smoothstep(-1.15,1.15,p.vy));
+    p.vy=Math.max(-K.terminal,p.vy-gravity*dt);
+    if(p.vy<=0)p.canTrim=false;
     _heelDrive(p,dt,edges);
 
     // Thermal Ember Fireball shooting!
@@ -37713,7 +37831,11 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       _syncPlayerDimensions(p, false);
       p.invulnTimer = INVULN_DURATION;
       p.vx = (knockDir || -p.facing) * 5.8;
-      p.vy = 7.4; p.hurtLock=.154;p.motor=0;
+      p.vy = 8.73; p.hurtLock=.154;p.motor=0;
+      p.coyoteTimer=p.jumpCut=p.jumpBufferTimer=p.heelTime=p.spinner=p.jumpSpin=0;
+      p.onPlatform=null;p.canTrim=p.linkTurn=p.tapPending=false;
+      p.wallTurn=p.inherited=p.coilHold=p.coilSpeed=p.flightTime=0;
+      p.jumpStyle='';p.launched=false;
       p.grounded = false;
       _burst('mortar_dust', pos, 10, { speed: 4.0, scale: 0.9 });
       Engine.triggerHitstop(0.045);
@@ -38626,8 +38748,7 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       e.shellCombo = 0;
 
       if (isStomp) {
-        p.vy = Input.jumpHeld ? 12.2 : 8.8;
-        p.grounded = false;p.onPlatform=null;p.jumpCut=0;p.coyoteTimer=0;
+        K.launch(p,Input.jumpHeld?14.52:10.51);
         p.stompTimer = 0.12;
       }
       _burst('spark', [eCx, eCy, e.z], 10, {
@@ -38642,11 +38763,9 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
 
     if (isStomp) {
       // Bounce Dario upward (higher when holding Jump!)
-      p.vy = Input.jumpHeld ? 14.2 : 10.2;
       p.y = e.y + e.h + 0.02;
-      p.grounded = false;
-      p.coyoteTimer = 0;
-      p.stompTimer = 0.14;p.jumpCut=0;p.onPlatform=null;
+      K.launch(p,Input.jumpHeld?16.98:11.91);
+      p.stompTimer = 0.14;
 
       State.combo = Math.min(8, (State.combo || 0) + 1);
       const pts = 100 * Math.pow(2, Math.min(4, State.combo - 1));
@@ -39356,11 +39475,9 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       const stompingHead=crownStrike(p,boss);
         if (stompingHead && boss.vulnerableStomp) {
           // Stomp Krag Ironjaw's exposed head during post-slam cooled-spike recovery!
-          p.vy = 15.2;
+          p.y = boss.y+2.249;
+          K.launch(p,18.30);
           p.vx = (pCx < bcx ? -6.5 : 6.5);
-          p.launched = true;
-        p.y = boss.y+2.249;
-          p.grounded = false;
           p.stompTimer = 0.16;
           _burst('stomp_ring', [bcx+boss.facing*.621, boss.y+2.216, boss.z], 14, { color: [1.0, 0.85, 0.3, 0.95], scale: 1.5 });
           _damageBoss(2, 'stomp', [bcx+boss.facing*.621, boss.y+2.216, boss.z]);
@@ -41409,7 +41526,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
   const crystal=`<svg viewBox="0 0 15 23" width="15" height="23" aria-hidden="true"><path d="M7.5 1 14 10v3l-6.5 9L1 13v-3z" fill="currentColor" fill-opacity=".64" stroke="currentColor" stroke-width="1.2"/><path d="M7.5 1v21L5 10z" fill="#fff" opacity=".46"/><path d="M7.5 1 5 10l-4 3zM5 10l9 3-6.5 9z" fill="currentColor"/></svg>`;
   const launchScreen=`<section id="sdr-title-overlay" aria-labelledby="cc-title">
      <header class="cc-nav">
-      <div class="cc-mission">${crest}<div><span>Crown Works</span><small class="cc-byline">Super Dario  /  07  ·  ChetasLua</small></div></div>
+      <div class="cc-mission">${crest}<div><span>Crown Works</span><small class="cc-byline">Super Dario  /  7.2  ·  ChetasLua</small></div></div>
       <div class="cc-tools">
        <button id="cc-audio" aria-label="Sound on" title="Toggle sound">${SVG_SOUND_ON}</button>
        <button id="sdr-btn-title-lab" aria-label="Open Workshop" title="Open Workshop">${SVG_LAB} <span>Workshop</span><kbd>F2</kbd></button>
@@ -41785,6 +41902,11 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
 #sdr-lab-drawer .sdr-toggle-row{font-size:13px;color:#e9e7dc}
 #sdr-lab-drawer .sdr-range{accent-color:var(--gold);margin:2px 0 0}
 #sdr-lab-drawer .sdr-telemetry {border-color:#fff3cd12}
+#cc-colophon{border-top:1px solid #ffe8c729;color:#dddcd7;font-size:12px;line-height:1.5}
+#cc-colophon summary{cursor:pointer;padding:11px 1px 5px;font-weight:640;color:#ffdfa2}
+#cc-colophon summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#cc-colophon summary span{float:right;font-variant-numeric:tabular-nums;color:#d6cab4}
+#cc-colophon p{margin:.55em 0 .85em}
 @media(max-aspect-ratio: 103/100){
  #sdr-hud-root.cc-lab-open[data-mode="title"] #sdr-title-overlay{background:linear-gradient(0deg,#070e12ad,transparent 57%)}
  #sdr-hud-root[data-mode="title"] #sdr-lab-drawer{left:50%;top:auto;bottom:max(10px,env(safe-area-inset-bottom));height:43vh;max-height:43vh;width:min(94vw,448px);transform:translateX(-50%)}
@@ -42280,7 +42402,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
     ['flame', 2, function () { return _fight() && _bs('fire_charge', 'breath'); }, function () { return _seen.flames >= 2; }, 'Watch his mouth. Jump over the fire.', 0, 60],
     ['axe', 2, function () { return _fight() && (State.boss.phase === 3 || _seen.fightTime > 40 || (SDR.Gameplay && SDR.Gameplay.getBossDeaths && SDR.Gameplay.getBossDeaths() > 0)); }, function () { return !State.boss || State.boss.defeated; }, 'There is another way: run under his leap to the brass axe on the far side. It drops the bridge.', 0, 9],
     ['move', -1, function () { return _px() < 6; }, function () { return _px() > 6.5; }, 'Move right with <b>D</b> or <b>&rarr;</b>', 'Hold <b>&rarr;</b> to move right.', 60],
-    ['jump', -1, function () { return _px() < 24; }, function () { return _seen.jumped; }, '<b>Space</b> to jump. Hold it to jump higher.', '<b>Jump</b>: tap for a hop, hold to go higher.', 60],
+    ['jump', -1, function () { return _px() < 24; }, function () { return _seen.jumped; }, 'Tap <b>Space</b> to hop. Hold for a higher jump.', '<b>Jump</b>: tap for a hop, hold to go higher.', 60],
     ['stomp', -1, function () { return _ahead(State.enemies, 8, function (e) { return e.alive && !e.rescue7 && e.type !== 'cinderling'; }); }, function () { return _seen.stomped; }, 'Stomp enemies by landing on their heads.', 0, 9],
     ['block', -1, function () { return _ahead(State.level.questionBlocks, 4, function (b) { return !b.spent&&b.y>State.player.y+.31; }); }, function () { return _seen.bumped; }, 'Hit a gold gear block from below.', 0, 9],
     ['gap', 0, function () { return _px() > 31.5 && _px() < 35; }, function () { return _px() > 37.5; }, 'A fall costs a life. Hold <b>Shift</b> to run faster and jump further.', 'For distance, hold <b>Run</b> and slide up to jump.', 12],
@@ -42393,7 +42515,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
        }
     }
     if(State.levelIndex===0&&x>20.2&&x<25.61&&p.grounded)
-      return line('Running? Hold <b>↓</b> and press <b>Space</b> for a long jump.','Slide <b>Run</b> down to vault, up to jump.');
+      return line('At speed, tap <b>↓</b> + <b>Space</b> together for a long jump.','Slide <b>Run</b> down to vault, up to jump.');
     return ''
   }
   function moveList(){
@@ -42402,7 +42524,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       ['Run ↑','Running jump'],['Run ↓','Long jump'],['Fire','Light a fuse'],['Tap scenery','Aim a shot']
     ]:[
       ['A D','Move'],['W S','Depth'],['Space','Hop or hold'],['Shift','Sprint'],
-      ['↓ Space','Backflip'],['Run ↓ Space','Long jump'],['F','Fire'],['Click','Aim a shot']
+      ['↓ Space','Backflip'],['Shift ↓ Space','Long jump'],['F','Fire'],['Click','Aim a shot']
     ];
     const keys=([k,d])=>'<div><span>'+k.split(' ').map(key=>'<kbd>'+key+'</kbd>').join('')+'</span>'+d+'</div>';
     return '<div class="cc-bindings">'+actions.map(keys).join('')+'</div><p class="cc-cue">'+
@@ -42778,14 +42900,14 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
   // Keep ownership by pointer, not by button. A thumb can rock from Run
   // onto Jump and back without losing speed, even while the other steers.
   const _fingers=new Map(), _pads=new Map();
-  function _syncFingers(){
+  function _syncFingers(cancelled=false){
     for(const [action,el] of _pads){
       let down=false;
       for(const finger of _fingers.values()){
         if(finger.action===action || finger.diag===action || (action==='jump'&&finger.jump) || (action==='crouch'&&finger.vault)){down=true;break}
       }
       if(el.classList.contains('pressed')!==down){
-        el.classList.toggle('pressed',down);Input.setTouch(action,down)
+        el.classList.toggle('pressed',down);Input.setTouch(action,down,cancelled)
       }
     }
   }
@@ -42813,7 +42935,10 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
         let lock=Math.max(c.width*.294,Math.max(Math.abs(dx),Math.abs(dy))*.436);
         const mx=Math.abs(dx)>lock?(dx<0?'left':'right'):'';
         const mz=Math.abs(dy)>lock?(dy<0?'far':'near'):'';
-        let best=mx||mz||(r<c.width*.446?'crouch':f.action);
+        // Rolling left to right across Duck in the air is steering,
+        // not an attack. A direct tap still drives the heel down.
+        const centre=action==='crouch'||State.player?.grounded?'crouch':'';
+        let best=mx||mz||(r<c.width*.446?centre:f.action);
         let other=mx&&mz?mz:'';
         if(best!==f.action||other!==f.diag){f.x=e.clientX;f.y=e.clientY;f.action=best;f.diag=other;_syncFingers()}
       }else if(action==='sprint'){
@@ -42825,7 +42950,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
     });
     function lift(e){
       if(_fingers.get(e.pointerId)?.owner!==btn)return;
-      _fingers.delete(e.pointerId);_syncFingers()
+      _fingers.delete(e.pointerId);_syncFingers(e.type!=='pointerup')
     }
     for(const k of ['pointerup','pointercancel','lostpointercapture'])btn.addEventListener(k,lift);
   }
@@ -42907,7 +43032,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       /* 6. Live Workshop / Showcase Inspector Drawer (hidden by default) */
       '<aside id="sdr-lab-drawer" class="sdr-glass sdr-hidden" aria-label="Workshop">' +
         '<div class="sdr-lab-head">' +
-          '<span class="sdr-lab-title">Workshop <small class="cc-lab-version">7.0</small></span>' +
+          '<span class="sdr-lab-title">Workshop <small class="cc-lab-version">7.2</small></span>' +
           '<button class="sdr-lab-close" id="sdr-lab-close" aria-label="Close Workshop" title="Close (Esc)">&times;</button>' +
         '</div>' +
 
@@ -42968,6 +43093,11 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
             '<div class="sdr-tel-cell"><span class="sdr-tel-k">Particles</span><span class="sdr-tel-v" id="sdr-tel-parts">0</span></div>' +
           '</div>' +
         '</div>' +
+        '<details id="cc-colophon"><summary><span>V7.2</span>Credits &amp; rights</summary>' +
+          '<p>Super Dario: The Crown Conduit is an independent, noncommercial game by ChetasLua. No third-party affiliation or endorsement is claimed.</p>' +
+          '<p>Procedural graphics, synthesized audio and embedded effects made with Sound. Checkpoints stay in this browser.</p>' +
+          '<p>No third-party rights are granted. See LEGAL.md in the project repository for credits, privacy and rights requests.</p>' +
+        '</details>' +
       '</aside>' +
 
       /* 7. Auto-Detected Touch Controls (coarse pointers only) */
@@ -43108,6 +43238,10 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
     });
 
     // Wire Workshop Controls
+    const colophon=doc.getElementById('cc-colophon');
+    colophon.addEventListener('toggle',()=>{
+      if(colophon.open&&_labOpen)colophon.scrollIntoView({block:'nearest'});
+    });
     const btnLabClose = doc.getElementById('sdr-lab-close');
     if (btnLabClose) {
       btnLabClose.addEventListener('click', function () {
