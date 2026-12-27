@@ -1434,7 +1434,10 @@ This file is self-contained. Where available, browser storage keeps a local chec
           }
         }
       }
-      if (_frameCount === 2 || (_frameCount % 180 === 0)) {
+      // getError is a synchronous GPU round-trip. Keep the startup,
+      // paused/debug and explicit QA checks, not a stall every 3 s in play.
+      if (_frameCount===2 || (_frameCount%180===0 &&
+           (State.mode==='paused'||State.settings.debugView))) {
         _pollGLErrors(Engine.gl, 'frame:' + _frameCount);
       }
     }
@@ -3600,7 +3603,7 @@ This file is self-contained. Where available, browser storage keeps a local chec
     all: ['brick', 'brick_inner', 'wood', 'bark', 'leaf', 'soil_rock', 'iron', 'steel', 'water', 'cloud', 'author_obsidian'],
     0: ['stone', 'stone_ruin', 'paving', 'brick_wall', 'soil_dry', 'earth_trampled', 'leaf_litter', 'roof_tile', 'coal_glow'],
     1: ['stone_wet', 'paving_wet', 'cliff_limestone', 'plaster_damp', 'roof_tile', 'window_lit', 'shutter_wood', 'soil_dry', 'earth_trampled', 'leaf_litter', 'coal_glow'],
-    2: ['basalt_block', 'heat_cracked', 'basalt_column', 'stone', 'stone_ruin', 'ash_soot', 'cinders', 'coal_glow']
+    2: ['basalt_block', 'heat_cracked', 'basalt_column', 'stone', 'stone_ruin', 'paving', 'ash_soot', 'cinders', 'coal_glow']
   };
   const GROUND_LAYERS = { 0: ['soil_dry', 'earth_trampled', 'leaf_litter'], 1: ['soil_dry', 'earth_trampled', 'leaf_litter'], 2: ['ash_soot', 'cinders', 'ash_soot'] };
   let _baker = null, _gl = null;
@@ -6614,7 +6617,8 @@ void main() {
   // the frustum (incl. dolly zoom, roll, and the cuts in the Foundry).
   // For any point P the change in signed distance is bounded by
   // |deltaEye| + |P-eye| * |deltaNormal|. Far objects get more leeway.
-  const SLACK=1.044, ARC=.0284;
+  const SLACK=.622, ARC=.0074;
+  const REFIT=(SLACK-.036)**2, SWEEP=ARC*ARC;
   // Cheap twin of a mesh for far instances (docs/WORLD_MESHES.md): greenery from 21 m, masonry from 28 m of the camera.
   const twins = new Map();
   function twinOf(name) {
@@ -6778,13 +6782,13 @@ void main() {
         const r=recs[i];if(!r.count)continue;
         let dx=cam.pos[0]-r.vx,dy=cam.pos[1]-r.vy,dz=cam.pos[2]-r.vz;
         const move=dx*dx+dy*dy+dz*dz;
-        if(r.stale||move>.978){buildView(gl,r,cam);continue}
+        if(r.stale||move>REFIT){buildView(gl,r,cam);continue}
         let arc=0;
         for(let k=0;k<16;k+=4){
           dx=camPlanes[k]-r.side[k];dy=camPlanes[k+1]-r.side[k+1];dz=camPlanes[k+2]-r.side[k+2];
           arc=Math.max(arc,dx*dx+dy*dy+dz*dz)
         }
-        if(arc>ARC*ARC||((move>.337||arc>.000302)&&left-- > 0))buildView(gl,r,cam)
+        if(arc>SWEEP||((move>REFIT*.44||arc>SWEEP*.45)&&left-- > 0))buildView(gl,r,cam)
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
     },
@@ -8877,11 +8881,12 @@ void main(){
       shadow: [0.817, 0.99, 1.193], high: [1.034, 0.995, 0.945], grade: [1.151, 1.085, 0.0023, 0.188], tone: [0.986, 1.0, 1.008, 0.004] }
   ];
 
-  // Per quality setting. cap = most scene pixels rendered (Retina full screen stays under it).
+  // Cap scene pixels, not the output or the 4x actor pass. Leave room
+  // for extra geometry when the lens opens without thrashing render targets.
   const QUAL = {
     medium: { cap: 1.0e6, slices: 1, steps: 3, ssr: 0, shaft: 6, far: 16, near: 10 },
     high: { cap: 1.5e6, slices: 1, steps: 4, ssr: 14, shaft: 8, far: 24, near: 14 },
-    ultra: { cap: 1.95e6, slices: 1, steps: 5, ssr: 20, shaft: 10, far: 36, near: 20 }
+    ultra: { cap: 1.7e6, slices: 1, steps: 5, ssr: 20, shaft: 10, far: 36, near: 20 }
   };
 
   // ============================================================================
@@ -8962,7 +8967,7 @@ void main(){
 
   const _camRig = {
     initialized: false, snapRequested: true,
-    lookAhead: 2.2, anchorY: 2.0, zoom: 1, settle: 0, settleV: 0, fallLead: 0, stiff: 1,
+    anchorY: 2.0, settle: 0, settleV: 0,
     pos: [2.5, 5.2, 13.4], target: [5.1, 3.6, 0.0],
     fov: (41 * Math.PI) / 180, focusDist: 13.4, focusZ: 0,
     trauma: 0.0, rollAngle: 0.0, collapseHoldTimer: 0,
@@ -9265,7 +9270,7 @@ void main(){
       // A sprung rail takes the last screen margin up progressively.
       // Never constrain a flying cap in a single render after a bounce.
       _push[0]=(bufferEdge(r-L,.108)-bufferEdge(-l-L,.108))*wm*halfW;
-      _push[1]=(bufferEdge(t-L,.161)-bufferEdge(-b-L,.084))*wm*halfH;
+      _push[1]=(bufferEdge(t-L,.092)-bufferEdge(-b-L,.084))*wm*halfH;
     }
     return _push[0] !== 0 || _push[1] !== 0;
   }
@@ -9297,41 +9302,50 @@ void main(){
     return moved;
   }
 
-  // Intersect the descending half of the flight with each real support,
-  // including narrow blocks, pipes and moving ledges. The rail should already
-  // be rising when the runner rebounds off a platform above the old horizon.
-  function nextBed(lv,x,y,vx,vy,w,result){
-    const {min,max,sqrt,abs}=Math, held=SDR.Input.jumpHeld;
-    let soon=.985, floor=-1e4, trust=0;
-    const via=vy>0?vy/26.5:0;
-    const top=y+.5*max(vy,0)*via;
-    const extra=held?.065*min(1.,max(0.,vy+1.)*.39):0;
-    const player=SDR.State.player, pz=player?.z||0,dz=player?.vz||0;
+  // Camera-only queries. Read the real collision lists; never create a
+  // landing plane over a gap or bring back a broken slab.
+  function survey(lv,p,x,vy,vx,rise,peak,R) {
+    const {min,max,abs,sqrt}=Math, half=p.w*.5, z=p.z||0, dz=p.vz||0;
+    const roof=peak+.08, down=min(vy,0), span=1.82, py=p.y;
+    let first=span, foot=-1e3, pos=x, layer=z;
+    R.lintel=Infinity;
+    const width=abs(vx)*span+1.86;
     for(let n=0;n<8;n++){
       const list=n===0?lv.solids:n===1?lv.platforms:n===2?lv.pipes:n===3?lv.destructibles:n===4?lv.questionBlocks:n===5?lv.yards:n===6?lv.alternates:lv.cars;
       if(!list)continue;
-      for(let j=0;j<list.length;j++){
-        const b=list[j], by=b.y+b.h;
-        if(b.disabled||b.collapsed||b.intact===false||by>top+.1||by<y-11)continue;
-        if(x<b.x-11.6||x>b.x+b.w+11.6)continue;
-        const sv=min(vy,0)-(b.vy||0);
-        const t=via+extra+(sv+sqrt(max(0,sv*sv+68*(top-by))))/34;
-        if(t>soon||t<-.021||!SDR.City.overlap(b,pz+Math.min(t,player.ejected?.78:.242)*dz))continue;
-        const u=x+t*(vx-(b.vx||0));
-        const left=u+w*.5-b.x,right=b.x+b.w-u+.5*w;
-        // A leading toe can still catch the shelf in the next substep. Once
-        // the trailing sole has passed the lip it cannot catch up again.
-        const approach=(vx-(b.vx||0))*(left<=right?1:-1);
-        const edge=approach>0?-.12-.014*approach:.022-.005*approach;
-        const overlap=min(left,right);
-        if(overlap<edge||t<-.003)continue;
-        soon=t;floor=by+(b.vy||0)*t;trust=SDR.Math.smoothstep(edge,.29,overlap);
+      for(let i=0;i<list.length;i++){
+        const b=list[i];
+        if(b.disabled||b.collapsed||b.intact===false||b.x>x+width||b.x+b.w<x-width)continue;
+        // Anticipate a near head strike. Don't crane up for a long
+        // flight when a solid block is about to interrupt it.
+        const gap=b.y-(py+p.h);
+        if(vy>0&&!b.oneWay&&gap>=-.017&&gap<vy*.24){
+          const relY=vy-(b.vy||0),sq=relY*relY-53*gap;
+          if(sq>=0){
+            const t=(relY-sqrt(sq))/26.5;
+            const at=x+(vx-(b.vx||0))*t;
+            if(t<.24&&at>b.x-half+.048&&at<b.x+b.w+half-.048&&
+               SDR.City.overlap(b,z+dz*t,.23))
+              R.lintel=min(R.lintel,b.y+(b.vy||0)*t-p.h+.12);
+          }
+        }
+        const h=b.y+b.h;
+        if(h>roof+min(1,abs(b.vy||0)*rise)||h<py-17)continue;
+        const sv=down-(b.vy||0),disc=sv*sv+68*(peak-h-rise*(b.vy||0));
+        if(disc<0)continue;
+        const fall=(sv+sqrt(disc))/34.,t=rise+fall;
+        if(t>=first||t<-.005||fall<-.027)continue;
+        const atZ=z+min(t,p.ejected>.1?.76:.246)*dz;
+        if(!SDR.City.overlap(b,atZ))continue;
+        const at=x+vx*t, rel=at-b.x-(b.vx||0)*min(t,.55);
+        if(rel<.022-half||rel>b.w+half-.022)continue;
+        first=t;foot=h+(b.vy||0)*min(t,.48);pos=at;layer=atZ;
       }
     }
-    result.spring=Math.abs(pz)<1.5&&SDR.Weather?.Tactile?.nextSpring?.(x,y,vx,vy,top,via+extra,soon,result);
-    if(result.spring){soon=result.eta;floor=result.bed;trust=1}
-    result.eta=soon;result.bed=floor;
-    return floor> -1e3?(1-SDR.Math.smoothstep(.022,.492,soon))*(.55+.45*trust):0;
+    R.spring=abs(z)<1.5&&SDR.Weather?.Tactile?.nextSpring?.(x,py,vx,vy,peak,rise,first,R);
+    if(R.spring){first=R.eta;foot=R.bed;pos=x+vx*first;layer=z}
+    R.eta=first;R.bed=foot;R.touchX=pos;R.touchZ=layer;
+    return foot>-99;
   }
 
   // A critically damped carriage with linear target feed. Integrate x and v
@@ -9346,179 +9360,235 @@ void main(){
     return q.x;
   }
 
-  // Look over a lip before a running step turns into a fall. For adjacent
-  // stones use the last supported edge, not the seams between blocks.
-  function seeOver(lv,R,x,y,vx,w){
-    if(y<3.56||Math.abs(vx)<3.7)return 0;
-    const d=Math.sign(vx), reach=Math.abs(vx)*.389;
-    let edge=-1e3;
-    for(let list of [lv.solids,lv.platforms,lv.pipes,lv.destructibles,lv.questionBlocks]){
-      if(!list)continue;
-      for(let i=0;i<list.length;i++){
-        const s=list[i];
-        if(s.disabled||s.collapsed||s.intact===false||Math.abs(y-s.y-s.h)>.13||!SDR.City.overlap(s,SDR.State.player?.z||0))continue;
-        const dx=d>0?s.x-x:x-s.x-s.w;
-        if(dx>reach||dx+s.w<-w*.5)continue;
-        edge=Math.max(edge,dx+s.w);
-        if(edge>=reach)return 0
-      }
+  // Horizon rig. The course slides under a level, parallel camera: turning
+  // the character never rotates the world. A short change of direction uses
+  // the room inside the frame before a new stretch of road earns a lead.
+  function dollyX(R,px,vx,dt,snap,still,air,compact){
+    const M=SDR.Math,{min,max,abs}=Math;
+    const lead=still?.4:.824, gain=still?14.:16.;
+    if(snap) {
+      R.previousX=px;R.lengthX=10;R.bearing=abs(vx)>.7?Math.sign(vx):0;
+      R.flow=vx;R.front=lead*R.bearing;R.railStop=px+R.front;
     }
-    if(edge<-w*.58)return 0;
-    let q=R.sounder||(R.sounder={});
-    nextBed(lv,x+(edge+w*.5+.11)*d,y,vx,0,w,q);
-    return q.bed< -99?0:(1.-SDR.Math.smoothstep(.0,reach,edge))*SDR.Math.smoothstep(2.42,5.23,y-q.bed);
+    const d=px-R.previousX;
+    R.previousX=px;
+    // Only a physical change of travel counts. Key taps, joystick noise,
+    // combat facing and in-place turns do not operate the camera.
+    if(!R.bearing&&abs(vx)>.7)R.bearing=Math.sign(vx);
+    if(vx*R.bearing<-.72){R.bearing=-R.bearing;R.lengthX=0}
+    R.lengthX=min(10,R.lengthX+abs(d));
+    const cruise=M.smoothstep(3.26,8.82,R.lengthX);
+    // Accumulate lead with metres covered. A new facing, a nudge against
+    // a wall or one step back at an edge cannot wind up a delayed pan.
+    const pace=M.smoothstep(.42,7.,abs(vx));
+    const share=cruise+(1-cruise)*air*.9;
+    R.front=M.damp(R.front,lead*R.bearing*share,3.58*pace,dt);
+    // A wall can set vx to zero in a tick. Bleed off that velocity
+    // instead of asking the carriage to go backwards on impact.
+    const brake=(air>.25?118.:74.)*dt;
+    R.flow=M.clamp(vx,R.flow-brake,R.flow+brake);
+    const forecast=px+R.front+(2./gain)*R.flow*(.778+.222*share);
+    const slack=(.159+(.78+.29*still)*(1.-share))*compact;
+    const error=forecast-R.railStop;
+    const allowance=(max(12.45,abs(vx)+1.54)*(.55+.45*share)+min(4.2,3.16*max(0,abs(error)-1.12)))*dt;
+    const slide=max(0,abs(error)-slack);
+    R.railStop+=Math.sign(error)*min(slide,allowance);
+    return glide(R,'carriage',R.railStop,gain,dt,snap);
   }
 
-
   function trackRun(R,player,level,dt,dead,snap,steady,asp,mode){
-    const M=SDR.Math,{max,min,abs,tan}=Math;
-    const px=player.x+player.w*.5,py=player.y,ph=player.h;
-    const set=SDR.State.settings,face=player.facing<0?-1:1;
-    const inPlay=mode==='playing'&&!dead;
-    const vx=inPlay?player.vx:0,vy=inPlay?player.vy:0,g=player.grounded||!inPlay;
-    const platform=g?player.onPlatform:null,dx=vx+(platform?.vx||0);
-    const flow=glide(R,'drift',dx,31,dt,snap);
-    const pace=M.smoothstep(.06,10.62,abs(flow));
-    // The operator relaxes in towards a resting player, opens the lens for
-    // approach speed and keeps that space through consecutive landings.
-    if(snap) {R.wait=0;R.holdAir=R.flight=0;R.home=py;R.nadir=py;R.dir=face;}
-    if(inPlay){
-      R.wait=g&&abs(dx)<.46?min(3,R.wait+dt):0;
-      if(abs(dx)>2.5)R.dir=Math.sign(dx);else if(abs(dx)<.48||g)R.dir=face;
-      R.holdAir=max(0,R.holdAir-dt);
-      if(!g&&(vy>5.1||vy< -5.8||py>R.home+1.2||py<R.home-.44)){
-        const up=M.smoothstep(5.,14.2,vy),down=M.smoothstep(5.,16.1,-vy);
-        R.flight=max(R.flight,.22+.78*max(up,down));
-        R.holdAir=.31;
-      }
-      if(!R.holdAir)R.flight=M.damp(R.flight,0,3.2,dt);
-    }
+    const M=SDR.Math,{max,min,abs,sin,cos,tan}=Math;
+    const px=player.x+player.w*.5,py=player.y,pz=player.z||0;
+    const set=SDR.State.settings, floor=level.solids[0];
+    const path=floor.y+floor.h, live=mode==='playing'&&!dead;
+    const grounded=player.grounded&&!player.springPad;
+    const air=live&&!grounded, vx=live?player.vx+(grounded&&player.onPlatform?.vx||0):0;
+    const vy=live?player.vy:0, vz=live?player.vz||0:0;
     const big=glide(R,'capHeight',SDR.State.powerState?1:0,11.2,dt,snap);
-    const sit=M.smoothstep(.22,1.59,R.wait);
-    let lens=4.77-.36*sit+1.14*pace+.382*big;
-    if(steady)lens=5.7+.34*big;
-    const scale=set.framing==='close'?.844:set.framing==='wide'?1.246:1.;
-    lens*=scale;
-    const open=(steady?6.54:6.21+0.35*pace)+.363*big;
-    lens+=max(0,open*(.36+.64*scale)-lens)*R.flight;
-    // A high jump to a lower shelf can be twice a normal jump's height.
-    // Set the lens for the extra drop before the crest, not on impact.
-    // Do not widen just because the button was pressed on level terrain.
-    const lip=g&&!dead?seeOver(level,R,px,py,dx,player.w):0;
-    if(snap)R.reveal=0;
-    const prediction=g||dead?0:nextBed(level,px,py,vx,vy,player.w,R);
-    if(snap){R.dropSize=R.canyon=0;R.jumpLens=0;R.pitStop=false;}
-    const trap=player.springPad?1:!g&&R.spring?1-M.smoothstep(.064,.353,R.eta):0;
-    R.jumpLens=M.damp(R.jumpLens,trap,trap>R.jumpLens?16:9,dt);
-    if(py<-.42&&!g&&vy< -4.)R.pitStop=true;
-    if(py>.39||g&&!dead)R.pitStop=false;
-    let span=0,plunge=0;
-    if(!g&&!dead){
-      const known=R.bed> -99;
-      const apex=py+max(vy,0)*max(vy,0)/53;
-      const fall=known?max(0,apex-R.bed):max(0,apex-R.home);
-      const height=M.smoothstep(4.58,7.71,fall);
-      const descending=M.smoothstep(9.7,20.7,-vy);
-      const trust=1.-M.smoothstep(0.69,0.984,R.eta);
-      span=max(height*trust,descending*(0.436+.197*height));
-      plunge=max(M.smoothstep(2.76,6.33,fall)*trust,M.smoothstep(3.6,10.42,-vy));
+    const framing=set.framing,fit=snap||R.refit;
+    const narrow=1.-M.smoothstep(.68,1.49,asp);
+    const short=1.-M.smoothstep(380,620,global.innerHeight);
+    const field=(framing==='close'?5.87:framing==='wide'?7.94:6.51)+.26*big;
+    const base=max(field+(steady?.74:.0),min(24.6,(9.84+1.14*steady)/asp));
+    if(snap){
+      R.shelf=path;R.lastFloor=py;R.pitStop=false;
+      R.room=base;R.float=0;R.delay=0;
     }
-    R.dropSize=M.damp(R.dropSize,span,span>R.dropSize?14.:5.26,dt);
-    R.canyon=M.damp(R.canyon,plunge,plunge>R.canyon?18:6,dt);
-    // Ease the sight line toward the lower path; let go if he jumps
-    // away from the brink or catches the lip of a higher platform.
-    const off=!g&&vy<=0&&R.bed>-99&&py<=R.home+.12
-      ?M.smoothstep(2.42,5.23,R.home-R.bed)*M.smoothstep(.16,.35,R.eta):0;
-    const cue=max(lip,off);
-    R.reveal=M.damp(R.reveal,cue,cue>R.reveal?10.73:11.33,dt);
-    const range=R.dropSize*(1.-M.smoothstep(1.,1.36,scale)*.64);
-    lens+=2.39*range+1.026*R.jumpLens;
-    lens+=0.728*R.reveal;
-    // Bank above high arcs rather than pointing at the skyline. A landing
-    // in the foreground must read before the downward part of the jump.
-    const clear=g||dead?0:py+(max(0,vy)*max(0,vy))/53.-2.;
-    let tide=M.smoothstep(3.71,9.34,clear)*M.smoothstep(.781,3.645,py-1.817);
-    let crane=glide(R,'crane',steady?0:tide,8.87,dt,snap);
-    lens+=crane*1.291*(.1+.9*min(1.,asp))*min(1.,scale);
-    const desired=lens*min(2.38,max(1.,1.151/asp));
-    const height=glide(R,'glass',desired,desired>(R.glass?.x||0)?7.91:4.25,dt,snap);
-    // Keep the view ahead of the leading toe. Camera lead follows momentum
-    // through a reversal, rather than flipping when a key changes state.
-    const lead=R.dir*min(2.23,height*asp*(.147-.021*pace))+M.clamp(flow*.112,-1.47,1.47);
-    const look=glide(R,'nose',lead,10.2,dt,snap);
-    const aim=glide(R,'carriage',px+M.clamp(flow*.058,-1.09,1.09),18.4,dt,snap);
-    let x=aim+look;
-    // Support-relative vertical rail. A hop inside the free zone does not
-    // jerk the horizon up. For tall arcs, follow a predicted body position.
-    const visible=min(height,9.16);
-    if(g&&!dead){
-      R.home=py;R.nadir=py;
+    if(grounded&&!dead){R.lastFloor=py;R.pitStop=false}
+    if(py<path-.7&&vy<0&&!grounded)R.pitStop=true;
+    if(py>=path-.3&&!dead)R.pitStop=false;
+    const lost=dead||R.pitStop;
+    R.float=M.damp(R.float,air?1:0,air?6.7:3.7,dt);
+
+    // Reserve the landing before the apex. Include lift velocity, the softer
+    // gravity around the crest and the surface that can actually be reached.
+    const up=air?max(0,vy):0,g=player.jumpCoast>0?24.38:26.5;
+    const rise=up/g+(SDR.Input.jumpHeld?.056*M.smoothstep(0,2.18,up):0);
+    const peak=py+up*up/(2*g);
+    const known=air&&!lost&&survey(level,player,px,vy,vx,rise,peak,R);
+    const plane=glide(R,'travelZ',pz+M.clamp(.105*vz,-.65,.65),16,dt,snap);
+    const aim=dollyX(R,px,vx,dt,snap,steady?1:0,R.float,min(1,field*asp/10.6));
+    const a=level.bounds;
+    const high=lost?min(R.lastFloor+1.1,path+3):py;
+    const forward=air?min(.207,up/g):0;
+    const next=min(high+(up-.5*forward*g)*forward,air&&!lost?R.lintel:Infinity);
+    const crown=1.362+.383*big;
+    const riseEnd=next+crown;
+    const atop=peak-path;
+    const timeToRoad=Math.sqrt(max(0.,atop)/17.)+.055;
+    const sideways=min(11.86,abs(vx)+up*.53);
+    const reach=sideways*timeToRoad;
+    const crossing=M.smoothstep(.56,2.92,next-path);
+    const arcReach=1.-M.smoothstep(1.06,1.69,asp);
+    const needed=min(18.62,max(11.94+.485*reach,9.94+atop*1.21));
+    const spread=arcReach*crossing;
+    // On tall screens, share the approach between extra view width and
+    // forward space rather than shrinking the hero to fit an entire jump.
+    const cover=max(base*asp,needed);
+    const reserveX=Math.sqrt(max(0,atop)/15.1)*10.48+.62;
+    // Leave room on both sides when braking in mid-air. The physical
+    // velocity approaches zero well before the character turns around.
+    const offset=spread*min(1.73,max(0,reserveX-.342*cover-.305));
+    const sign=M.clamp(vx/10.6,-1.,1.);
+    const turn=M.clamp((vx*(.154+timeToRoad)-aim+px)/max(5.,base*asp*.61),-1.,1.)*
+        (air?1:crossing*M.smoothstep(1,7.3,abs(vx)));
+    const across=M.smoothstep(.1,1.08,(aim-px)*-turn);
+    const extra=glide(R,'extended',offset*sign+turn*(.29+1.23*across),8.3+2.36*arcReach,dt,fit);
+    let x=aim+extra;
+    if(a){
+      // Soft end stops move the eye and target as one unit, not two clamps
+      // that accidentally steer the view near the first and last platforms.
+      const lo=a.minX+6.27,hi=a.maxX-4.67;
+      x=lo+bufferEdge(x-lo,.92)-bufferEdge(x-hi,.92);
     }
-    let future=py;
-    let settle=R.home;
-    if(!g&&!dead){
-      // Ease down the rail ahead of a deep fall. In particular, look a little
-      // past the surface of a near-miss moving platform; its end is not a
-      // reason to push the camera back up the instant the heel passes it.
-      const descent=M.smoothstep(6.9,21.,-vy);
-      const lag=vy>0?.161:.161+0.038*descent;
-      const anticipation=prediction;
-      const drop=vy*lag-(vy>0?13.12:16.94)*lag*lag;
-      future=py+drop;
-      if(vy>0)future=min(future,py+.5*vy*vy/26.);
-      if(anticipation>0){
-        const land=R.bed;
-        if(R.eta<lag)future=max(future,land-.051*descent*visible);
-        settle+=anticipation*(land-R.home);
-      }
+
+    // A conservative lower rail. Give a real upper route some weight but
+    // leave a lower shelf in view if the player just misses the lip.
+    const pad=known?max(0,R.bed-path):0;
+    const afloat=M.smoothstep(.48,3.63,py-path);
+    const raised=grounded?max(0,py-path):min(max(0,py-path),pad);
+    const long=1-M.smoothstep(.385,1.12,air?R.eta||1:0);
+    const lifted=(.39+.38*long)*min(2.52,raised);
+    const support=lost?R.shelf:min(grounded?py:path,known?R.bed:path)+lifted;
+    R.shelf=M.damp(R.shelf,support,support<R.shelf?4.57:3.64,dt);
+    const ref=R.shelf;
+    // A landing in a nearer lane projects lower. Reserve it before a
+    // player running out of a yard has reached full speed toward camera.
+    const out=air?min(.66,rise+timeToRoad)*max(vz,0):0;
+    const bump=max(out,known?R.touchZ-pz:0);
+    const lane=M.smoothstep(.4,3.38,-pz);
+    const back=air?M.clamp((known?px-R.touchX:-vx*.55)*.063,0,.62):0;
+    const depth=glide(R,'foresight',min(bump*.61,2.57)+back,12.,dt,snap);
+    const span=.754-.039*short;
+    let reserve=(riseEnd-ref+max(depth,2.67*lane))/span;
+    // Allow space to jump from a shelf, not merely space to stand on it.
+    const edge=afloat*(1.-M.smoothstep(2.2,8.6,up));
+    const guard=edge*min(1.,M.smoothstep(.55,3.3,R.lastFloor-path)+.27);
+    reserve=max(reserve,(min(5.73,high-path)+crown+1.06*guard)/(.674-.036*short));
+    const portrait=base+(max(base,min(41.2,needed/asp))-base)*spread;
+    const wanted=max(base,portrait,reserve,base+(8.81-base)*lane);
+    // Bound the change in apparent scale, not just the speed of the camera.
+    // A short jump should not spend the following second zooming back in.
+    if(fit){R.room=wanted;R.delay=0}
+    const expand=wanted>R.room;
+    if(expand){
+      R.room=min(R.room*Math.exp((steady?.81:1.035)*dt),wanted);
+      R.delay=.103;
+    }else if((R.delay-=dt)<=0){
+      R.room=max(R.room*Math.exp(-(steady?.329:.539)*dt),M.damp(R.room,wanted,2.78,dt));
     }
-    const deep=R.canyon*(g||dead?0:1.-M.smoothstep(-3,5,vy))*(1.-R.jumpLens);
-    const neutral=settle+visible*(.211+.014*pace-.177*deep);
-    const lo=future+1.27+.37*big-visible*(.292+.026*deep+0.102*deep*M.smoothstep(0.139,0.357,R.eta||0));
-    const recovery=deep?deep*(1.-M.smoothstep(.011,0.268,R.eta)):0;
-    const hi=future+visible*(.265-.033*M.smoothstep(7,21,-vy)-0.237*(deep-recovery));
-    const ramp=h=>h<-.847?0:h>.847?h:(h+.847)*(h+.847)/3.388;
-    let desiredY=dead?R.home+.211*visible:neutral+ramp(lo-neutral)-ramp(neutral-hi);
-    if(deep>0){
-      const slack=.17+.83*M.smoothstep(.069,.39,R.eta);
-      const lower=lo+(desiredY-lo)*(1.-.717*slack);
-      desiredY+=(lower-desiredY)*deep;
-      const pre=R.bed+visible*.213;
-      if(recovery>0)desiredY+=.741*recovery*(pre-desiredY);
+    const height=glide(R,'glass',R.room,15.1,dt,fit);
+    const resting=ref+height*(.227-.128*narrow-.041*short);
+    const track=riseEnd-height*.302;
+    const limit=path+height*(.39-.047*short-.083*narrow)-depth+
+        min(1.71,max(0,next-high)*.84);
+    const yGoal=resting+bufferEdge(track-resting,1.15);
+    const limited=yGoal-bufferEdge(yGoal-limit,.44);
+    const y=glide(R,'boom',limited,11.9,dt,fit);
+
+    const fov=39.8*Math.PI/180,dist=.5*height/tan(fov*.5);
+    const yaw=-.117,pitch=.292;
+    const boom=dist*cos(pitch);
+    R.anchorY=R.lastFloor;
+    return {tx:x,ty:y,tz:plane,cx:x+sin(yaw)*boom,
+      cy:y+dist*sin(pitch),cz:plane+cos(yaw)*boom,fov};
+  }
+
+  // Bridge coverage has its own two-subject frame. Use the horizontal gap
+  // and the attack's *anticipated* height, not a pan to each individual
+  // leap. In particular crossing underneath Krag cannot flip the camera.
+  function bridgeView(R,p,b,arena,dt,snap,steady,asp){
+    const M=SDR.Math,{min,max,abs,sin,cos,tan}=Math;
+    const floor=arena.floorY??2,px=p.x+p.w*.5,bx=b.x+b.w*.5;
+    const escape=!!b.defeated, far=arena.axePos?.[0]??bx+5;
+    const portrait=1.-M.smoothstep(.6,1.25,asp);
+    const short=1.-M.smoothstep(390.,680.,global.innerHeight);
+    const charge=b.state==='slam_windup'?M.smoothstep(.033,.81,1-b.stateTimer/(b.windupSpan||.95)):0;
+    const lift=b.phase===3?16.8:b.phase===2?15.6:14.5;
+    const slam=b.state==='leap'?max(0,b.y-floor)+Math.pow(max(0,b.vy||0),2)/62.:charge*lift*lift/62.;
+    const top=p.y-floor+1.42+.31*(SDR.State.powerState?1:0)+Math.pow(max(p.vy,0),2)/53.;
+    const up=max(5.23,top,3.86+slam);
+    const base=steady?10.9:9.42;
+    const field=max(base+.92*short,up/(.625-.083*short));
+    const space=abs(px-bx);
+    const separation=(space+1.03)/(.675+.098*portrait);
+    const minWidth=(steady?18.3:15.1)-2.47*portrait;
+    const wide=min(53.,max(minWidth,separation)/asp);
+    const goal=max(field,wide);
+    if(snap)R.arenaSize=goal;
+    const opening=goal>R.arenaSize;
+    R.arenaSize=M.damp(R.arenaSize,goal,opening?9.2:1.78,dt);
+    const h=glide(R,'bridgeLens',R.arenaSize,12.,dt,snap);
+    const width=h*asp;
+    const heroHalf=width*(.328+.054*portrait);
+    const approach=M.smoothstep(106.,116.,px);
+    const target=(px+bx)*.5;
+    const show=approach*M.clamp(far-target-width*.248,0,3.03);
+    const ideal=target+show+.068*M.clamp(p.vx,-10.6,10.6);
+    const guide=M.clamp(ideal,px-heroHalf,px+heroHalf);
+    const x=glide(R,'bridgePan',guide,10.,dt,snap);
+    const reveal=escape?M.smoothstep(.07,.74,b.finalClock||0):0;
+    const offset=.245-.031*short-.071*portrait;
+    const aimY=max(offset*h,min(h*(.337-.056*short),up-h*(.295-.053*short)));
+    const y=glide(R,'bridgeBoom',floor+aimY-reveal*(steady?.32:1.13),9.,dt,snap);
+    const fov=39.8*Math.PI/180,dist=h/(2*tan(.5*fov));
+    const angle=-.117,pitch=.217,boom=dist*cos(pitch);
+    return {tx:x,ty:y,tz:0,cx:x+sin(angle)*boom,cy:y+dist*sin(pitch),cz:cos(angle)*boom,fov};
+  }
+
+  // Frame the flag *and* the landing, not the animated head. The results
+  // card is left-aligned in landscape and along the bottom in portrait.
+  // Hold that composition through the whole dismount before moving closer.
+  function flagView(R,player,g,t,asp,steady,snap) {
+    const {lerp,smoothstep}=SDR.Math,{max,min,sin,cos,tan}=Math;
+    if(!R.approach||R.approach.flag!==g){
+      R.approach={flag:g,eye:R.pos.slice(),aim:R.target.slice(),fov:R.fov};
     }
-    desiredY-=0.116*visible*R.reveal;
-    desiredY+=R.jumpLens*(player.springPad||vy>15.8?1.19:.462);
-    if(g&&platform)desiredY+=min(.35,max(-.35,(platform.vy||0)*.103));
-    // When a stomp or a pipe turns a descent around, the carriage
-    // moves through the change in direction rather than teleporting
-    // its target across the scene.
-    if(!snap&&R.boom){
-      const dy=desiredY-R.boom.u;
-      const rate=dy<0?21:27;
-      desiredY=R.boom.u+M.clamp(dy,-dt*rate,dt*rate);
+    const p=R.approach,vertical=asp<=1.03;
+    // Once the viewport changes, the old approach belongs to the previous
+    // aspect ratio. Never blend back toward it on the next frame.
+    if(R.refit||snap)p.refitted=true;
+    const fit=p.refitted?1:smoothstep(0,steady?1.14:.96,t);
+    const settle=smoothstep(.204,1.338,t);
+    const pose=smoothstep(2.102,steady?3.785:3.58,t);
+    const floor=g.pos[1],pole=g.pos[0],landing=pole+1.90+player.w*.5;
+    const edge=landing-pole+.46;
+    const rise=max(0,(g.reachY??player.y)-floor);
+    const start=(rise+player.h+.36)/(vertical?.327:.637);
+    const hold=vertical?max(9.61,edge*2.17/asp):max(5.18,edge*3.93/asp);
+    const close=vertical?max(6.17,3.19/asp,(player.h+.64)/.336):max(3.17,(player.h+.68)/.674);
+    const broad=hold+(max(start,hold)-hold)*(1-settle);
+    const h=lerp(broad,close*(steady?1.13:1.),pose);
+    const mid=landing-edge*.514;
+    const x=lerp(mid,landing,pose)-(vertical?0:lerp(.217,.205,pose)*h*asp);
+    const y=floor+h*(vertical?-.071:.302);
+    const fov=39.8*Math.PI/180,d=h/(2*tan(fov*.5)),pitch=vertical?.157:.184;
+    const boom=d*cos(pitch),yaw=-.117;
+    return {
+      tx:lerp(p.aim[0],x,fit),ty:lerp(p.aim[1],y,fit),tz:p.aim[2]*(1-fit),
+      cx:lerp(p.eye[0],x+boom*sin(yaw),fit),cy:lerp(p.eye[1],y+d*sin(pitch),fit),
+      cz:lerp(p.eye[2],boom*cos(yaw),fit),fov:lerp(p.fov,fov,fit)
     }
-    // Brake over open water rather than tracking a lost runner through
-    // the world floor or pulling back up when a pit death registers.
-    if(R.pitStop&&dead)desiredY=min(desiredY,-2.1);
-    const rawY=glide(R,'boom',desiredY,10.72,dt,snap);
-    const y=rawY>=2.91?rawY:rawY<=-1.75?.58:.58+(rawY+1.75)*(rawY+1.75)/9.32;
-    // Separate lens from boom: a large crouch or idle breath changes neither.
-    const fov=39.8*Math.PI/180, z=.5*height/tan(fov*.5);
-    // Orbit on a finite shoulder instead of just panning a long lens.
-    // A lane change follows a curved boom: hold the actor's screen size
-    // and see *over* the foreground rail while stepping downstage.
-    const pz=player.z||0,side=glide(R,'travelZ',pz+(player.vz||0)*.099,18.,dt,snap);
-    const traverse=M.smoothstep(.14,3.69,-side);
-    const kick=glide(R,'returnShot',player.ejected>0?M.smoothstep(.21,.84,player.ejected):0,10.99,dt,snap);
-    const swivel=steady?-.118:-.203-.102*M.clamp(flow*.107,-1.,1.)-.205*traverse-.267*kick;
-    const pan=glide(R,'railYaw',swivel,8.82,dt,snap);
-    const pitch=steady?.252:Math.min(.669,.222+.212*traverse+.065*R.reveal+.226*crane*(1.-.399*traverse)+.212*kick);
-    const boom=z*Math.cos(pitch);
-    const plane=side*(.939-.113*traverse)+.673*kick;
-    x-=look*(.36*traverse+.148*crane);
-    R.anchorY=R.home;R.lookAhead=look;R.zoom=z/8.63;
-    return {tx:x,ty:y-.069*traverse-.238*kick,tz:plane,cx:x+Math.sin(pan)*boom,
-      cy:y+z*Math.sin(pitch)+.037,cz:plane+Math.cos(pan)*boom+.139*traverse,fov};
   }
 
 
@@ -9539,8 +9609,8 @@ void main(){
 
     if (cam.shake > R.trauma) R.trauma = Math.min(1.0, cam.shake);
 
-    // Slow handheld breathing: a few centimetres, never enough to notice as movement
-    const ht = State.time || 0, steady=!!State.settings.stabilize, still = mode === 'paused'||steady ? 0 : 1;
+    // Subtle drift for the title and scripted shots only.
+    const ht = State.time || 0, steady=!!State.settings.stabilize, still = mode === 'paused'||mode === 'playing'||mode === 'level_clear'||steady ? 0 : 1;
     _hand[0] = still * (Math.sin(ht * 0.61) * 0.030 + Math.sin(ht * 1.37 + 1.3) * 0.012);
     _hand[1] = still * (Math.sin(ht * 0.83 + 0.7) * 0.022 + Math.sin(ht * 1.71) * 0.008);
     _hand[2] = still * Math.sin(ht * 0.47 + 2.1) * 0.022;
@@ -9611,45 +9681,53 @@ void main(){
     const inBossIntro = mode === 'boss_intro';
     const inVictory = mode === 'level_clear' || mode === 'victory';
     const lag=(1.-(State.frameBlend??1))/60.;
+    const dismount=mode==='level_clear'&&!!(player&&level?.goal);
+    if(!dismount)R.approach=null;
     const takeTime=Math.max(0,(boss?.filmTime||0)-lag);
     const endTime=Math.max(0,(boss?.finalClock||0)-lag);
     const cue=SDR.VaultCue;
-    const take=!inBossIntro||!boss?0:boss.rematch?3:takeTime<cue.snarl?1:takeTime<cue.reveal?2:3;
+    const take=!inBossIntro||!boss?0:steady?3:boss.rematch?3:takeTime<cue.snarl?1:takeTime<cue.reveal?2:3;
     const burstAt=(boss?.impactTime??-1);
     const splashStop=burstAt>0?burstAt+.784:(boss?.fallDelay||0)+1.353;
     const sealing=mode==='victory' && !!boss?.defeated && endTime<splashStop;
     const bossActive = (sealing || !inVictory) && !!((boss && boss.active && !boss.defeated) || (arena && arena.active && !arena.defeated) ||
       R.collapseHoldTimer > 0 || inBossIntro);
-    const impactShot=!!(sealing&&!boss.overRail&&endTime-(State.curtainTime||0)<(burstAt>0?burstAt+.177:(boss.fallDelay||0)+.651));
+    const impactShot=!!(!steady&&sealing&&!boss.overRail&&endTime-(State.curtainTime||0)<(burstAt>0?burstAt+.177:(boss.fallDelay||0)+.651));
     const cut=take!==(R.take||0)||impactShot!==!!R.impactShot;
     R.take=take;R.roarShot=inBossIntro;R.impactShot=impactShot;
     let shotRoll=0;
     const snap = !R.initialized || R.snapRequested || cut;
     if (cut) R.trauma = Math.min(R.trauma, .29);
     const asp = viewAspect();
+    // A phone rotation changes the visible width in one frame. Refit
+    // the lens to the new canvas immediately, but retain travel velocity,
+    // the current surface and the jump instead of treating it as a respawn.
+    const ratio=asp/(R.aspect||asp);
+    R.refit=ratio<.82||ratio>1.22;
+    R.aspect=asp;
     const follow = !inVictory && !inBossIntro && !impactShot && !bossActive && !!player && mode!=='gameover';
     const orbit=SDR.City?.operateView(safeDt,mode==='playing'&&!dead&&!impactShot&&!boss?.defeated);
-    // Run the regular travel rig under the last crane shot. The player can
-    // already be moving again before the plume settles behind the span.
-    const rail=!!(bossActive&&boss?.defeated&&boss.overRail&&player);
-    const returnToTrack=rail&&!inVictory&&endTime>.392;
-    const shot=follow||returnToTrack?trackRun(R,player,level,safeDt,dead,snap||!R.followRig,steady,asp,mode):null;
-    R.followRig=follow||returnToTrack;
-    let highArc=0;
-    // Semi-implicit landing mass at small substeps even after a long frame.
-    for(let left=safeDt;left>1e-7;){
-      let h=Math.min(1/120,left);
-      R.settleV += (-R.settle*206-R.settleV*18.6)*h;
+    const duel=bossActive&&boss&&arena&&player&&!inVictory&&(!inBossIntro||steady);
+    const onExit=!!(duel&&boss.defeated);
+    const rail=follow||onExit;
+    const shot=rail?trackRun(R,player,level,safeDt,dead,snap||!R.followRig,steady,asp,mode):null;
+    R.followRig=rail;
+    const locked=duel&&bridgeView(R,player,boss,arena,safeDt,snap||!R.duel||R.refit,steady,asp);
+    R.duel=!!duel;
+    // Reserve recoil for scripted shots, never for controllable play.
+    if(steady||dismount||mode==='playing')R.settle=R.settleV=0;
+    else for(let left=safeDt;left>1e-7;){
+      const h=Math.min(1/120,left);
+      R.settleV+=(-R.settle*206-R.settleV*18.6)*h;
       R.settle+=R.settleV*h;left-=h;
     }
-    if(steady)R.settle=R.settleV=0;
     let fov=shot?.fov??.714;
     let tx=shot?.tx??px,ty=shot?.ty??feet+1.3,tz=shot?.tz??0;
     let cx=shot?.cx??tx,cy=shot?.cy??ty+1,cz=shot?.cz??9.81;
     let fx=px,fy=feet+ph*.5,fz=pz;
         // Direct the reveal from the simulated cue track. The three cuts
     // use the same lens model, pose samples and area lights as live play.
-    if(inBossIntro && boss) {
+    if(inBossIntro && boss && !steady) {
       const d=takeTime,u=SDR.VaultCue,bx=boss.x+boss.w*.5,by=boss.y;
       const inc=(x,y)=>M.smoothstep(x,y,d);
       const portrait=asp<1.02, narrow=M.smoothstep(.0,.51,1.06-asp);
@@ -9700,89 +9778,19 @@ void main(){
       cx=tx+wide*(3.893-.812*f2);cy=ty+wide*(1.661+.918*g-.577*f2);
       cz=wide*(10.29-.973*g+.585*f2);fov=.584;
       shotRoll=-.031+.048*g
-    } else if (bossActive && (arena || boss)) {
-
-      const bx = boss ? (boss.x + (boss.w || 2.4) * 0.5) : (arena.xMin + arena.xMax) * 0.5;
-      const by = boss ? (boss.defeated?3.61:boss.y + (boss.h || 2.8) * 0.55) : (arena.floorY + 2.5);
-      // Order of claims on the frame: hero, then boss, then bridge and release point
-      const side = bx < px ? -1 : 1;
-      fov = (41 * Math.PI) / 180;
-      const half = Math.tan(fov * 0.5);
-      const far = asp >= 1.4 ? 26 : Math.min(34, 26 * 1.4 / asp);
-      const room = far * half * asp * 0.78;           // half width usable inside the margins
-      const axe = arena && arena.axePos ? arena.axePos[0] : bx + 4;
-      let lo = Math.min(px - 0.6, bx - 1.6), hi = Math.max(px + 0.6, bx + 1.6);
-      // Hold the runner and the threat in the frame. Reveal the axe naturally on approach.
-      const showAxe=M.smoothstep(108.6,114.2,px);
-      hi+=showAxe*Math.max(0,axe+1.05-hi);
-      if(boss && boss.defeated&&!rail){ lo=Math.min(px-3.5,Math.max(bx-2.13,px-17.4));hi=Math.max(px+1.25,axe+2.); }
-      const want = Math.min((hi - lo) * 0.5, room);
-      cz = M.clamp(want / (half * asp * 0.827), Math.max(9.06,8.71 + Math.max(0,by-4.04)*1.61), far);
-      tx = (lo + hi) * 0.5;
-      // Not everything fits: slide toward the hero and let the boss crop
-      if (Math.abs(tx - px) > room - 0.6) tx = px + side * Math.max(0, room - 0.6);
-      const floor = arena ? (arena.floorY || 2) : 2;
-      ty = floor + Math.max(1.73,cz * half * .395) + M.clamp((by-floor-2)*.29,0,.98);
-      if(boss && boss.defeated) ty -= Math.min(1.73,cz*.103);
-      cx = tx + (px - tx) * 0.10; cy = ty + 1.285;
-      // A slam begins in his shoulders. Frame the impending peak now,
-      // rather than chasing a head that already left the screen.
-      if(boss&&!boss.defeated){
-        let span=boss.windupSpan||.95;
-        let gather=boss.state==='slam_windup'?M.smoothstep(.362,.993,1.-boss.stateTimer/span):0;
-        let airborne=boss.state==='leap',stun=boss.state==='stunned';
-        let v=boss.phase===3?16.8:boss.phase===2?15.6:14.5;
-        let maxRise=v*v/62.;
-        let height=airborne?Math.max(0,boss.y-floor):0;
-        let future=airborne?Math.max(0,height+Math.max(0,boss.vy)**2/62.):maxRise*gather;
-        let pressure=M.clamp(future/maxRise,0.,1.);
-        let climb=M.smoothstep(.17,maxRise,Math.max(height,gather*maxRise*.427));
-        const request=9.212+future*1.057;
-        cz=Math.max(cz,request);
-        // Opening the frame doesn't lift the bridge out of sight.
-        const center=floor+Math.max(1.876,cz*half*.335)+.439*pressure+1.097*climb;
-        // Open both ends of the frame before a high stomp clears the
-        // block row. Keep a slice of the runway visible below the leap.
-        const riseLead=M.clamp(vy,0,17.5);
-        const fastHeight=feet+ph+.014*riseLead*riseLead;
-        const topGap=fastHeight-floor;
-        highArc=M.smoothstep(5.11,8.586,topGap);
-        const acrobat=(M.clamp(topGap,5.26,10.58)+1.69)/(2*half);
-        cz=Math.max(cz,9.13+(acrobat-9.13)*highArc);
-        ty=Math.max(center,center+(floor+.473*topGap-center)*highArc);
-        const fire=boss.state==='fire_charge'?M.clamp(1.-boss.stateTimer/span,0,1):0;
-        cx=tx+(px-tx)*.196-.074*cz+side*(.842*pressure-.247*fire);
-        cy=ty+1.092+.627*climb-.158*gather;
-        shotRoll=side*(.008*gather-.006*climb-.004*fire);
-        if(stun&&Math.abs(px-bx)<4.){
-          ty-=.16;cy-=.146
-        }
-      }else if(rail){
-        // A combat kill throws the shell over the far rail; it doesn't
-        // break the bridge. Rise around the working deck to see the fall
-        // and the reflected splash. Leave the axe camera entirely alone.
-        const dive=M.smoothstep(.045,.745,endTime),widen=M.smoothstep(.706,1.59,endTime);
-        const reach=M.clamp((Math.abs(px-bx)+4.28)/(2*half*asp*.887),9.75,29.);
-        const scale=reach/9.75;
-        const pitch=.455+.347*dive-.197*widen;
-        const aim=M.clamp((bx-px)*.547,-room*.91,room*.91);
-        tx=px+aim+.243;
-        ty=floor+1.672-1.92*dive+.665*widen;
-        tz=-1.42-.531*dive+.437*widen;
-        cx=tx-(2.75+.96*dive)*scale;
-        cy=ty+reach*Math.sin(pitch);
-        cz=tz+(reach+.87*widen)*Math.cos(pitch);
-        shotRoll=(-.017+.033*dive)*(1.-widen)
-      }else if(boss){
-        const age=boss.finalClock||0,phase=M.smoothstep(.0,.885,age);
-        const hot=1.-M.smoothstep(.781,1.612,age);
-        cy=ty+1.667+.826*phase;
-        cx=tx+(px-tx)*.186;
-        shotRoll=-.012*hot;
-      }
-      fx=tx;fy=rail?ty:Math.max(ty-.32,floor+1.74);fz=rail?tz:.08;
+    } else if(locked){
+      // Leave control with the player during a collapse. At the end of the
+      // bridge shot both rails have been integrated over the same timeline.
+      const mix=onExit?M.smoothstep(.719,2.18,endTime):0;
+      const axis=k=>mix?M.lerp(locked[k],shot[k],mix):locked[k];
+      tx=axis('tx');ty=axis('ty');tz=axis('tz');
+      cx=axis('cx');cy=axis('cy');cz=axis('cz');fov=locked.fov;
+      fx=tx;fy=ty-.26;fz=tz;
+    } else if (dismount) {
+      const q=flagView(R,player,level.goal,Math.max(0,State.curtainTime-lag),asp,steady,snap);
+      tx=q.tx;ty=q.ty;tz=q.tz;cx=q.cx;cy=q.cy;cz=q.cz;fov=q.fov;
     } else if (inVictory) {
-      // Dolly from the flag to the hero as the next-zone card comes in.
+      // The final portrait after the Conduit is restored.
       const close=player?.winAnim?1.:0.;
       const dist=asp<=1.03?(close?7.31:13.71):(close?4.54:8.68)*M.clamp(1.24/asp,1,1.58);
       fov=(35*Math.PI)/180;
@@ -9804,11 +9812,21 @@ void main(){
       let depth=M.smoothstep(1.55,3.82,-pz),limit=bossActive?.346:.912-depth*.19;
       let tilt=M.clamp(arc+orbit.pitch*(bossActive?.43:1.),.086+depth*.196,bossActive?.345:.659);
       let yaw=M.clamp(angle+orbit.yaw*(bossActive?.4:1.),-limit,limit);
-      let swivel=Math.min(1,Math.hypot(orbit.pitch,orbit.yaw)*1.427);
+      const reach=Math.hypot(orbit.pitch,orbit.yaw);
+      const swivel=M.smoothstep(0,.838,reach);
+      // When looking across the lane, the near lip can be several metres
+      // closer to the eye. Give the orbit room; don't pitch it home just
+      // because the player has changed direction or lifted off.
+      const span=follow?R.float:0;
+      d*=1.+(bossActive?.1:.17+.29*span)*swivel;
       if(!bossActive){
-        tx+=(px-tx)*.784*swivel;
+        tx+=(px-tx)*.67*swivel*(1.-.71*span);
         tz+=(pz-tz)*.433*swivel;
-        ty+=(feet+ph*.56-ty)*.44*swivel
+        ty+=(feet+ph*.56-ty)*.44*swivel*(1.-.98*span);
+        if(span>0){
+          const down=M.smoothstep(.04,.34,orbit.pitch);
+          ty-=.306*span*swivel*down*M.clamp(feet-R.shelf,0.,4.75)
+        }
       }
       let boom=d*Math.cos(tilt);
       cx=tx+Math.sin(yaw)*boom;cz=tz+Math.cos(yaw)*boom;cy=ty+Math.sin(tilt)*d
@@ -9817,49 +9835,33 @@ void main(){
     if (level && level.bounds && !inVictory && mode !== 'paused') {
       const b = level.bounds, pad = bossActive ? 2.0 : 4.23;
       const x0 = (b.minX !== undefined ? b.minX : -6) + pad, x1 = (b.maxX !== undefined ? b.maxX : 160) - pad;
-      if (x1 > x0) { cx = M.clamp(cx, x0, x1); tx = M.clamp(tx, x0 - 1.5, x1 + 1.5); }
+      if (x1 > x0 && !follow && !locked) { cx = M.clamp(cx, x0, x1); tx = M.clamp(tx, x0 - 1.5, x1 + 1.5); }
       const y0 = (b.minY !== undefined ? b.minY : -8) + 4.5, y1 = (b.maxY !== undefined ? b.maxY : 36) - 2.0;
-      if (y1 > y0) { cy = M.clamp(cy, y0, y1); ty = M.clamp(ty, y0 - 2.0, y1); }
+      if (y1 > y0 && !follow && !locked) { cy = M.clamp(cy, y0, y1); ty = M.clamp(ty, y0 - 2.0, y1); }
     }
 
-    if (snap || follow || take || impactShot) {
+    if (snap || dismount || locked || follow || take || impactShot) {
       R.pos[0] = cx; R.pos[1] = cy; R.pos[2] = cz;
       R.target[0] = tx; R.target[1] = ty; R.target[2] = tz;
       R.fov=fov;R.focusZ=fz;if(snap)R.settle=R.settleV=0;
       R.initialized = true;
-      R.stiff = 1;
+
       R.snapRequested = false;
       if(snap){_reset=true;_expoReset=true}
     } else {
-      // Leaving the arena framing eases back to the tight follow instead of lurching
-      R.stiff = bossActive ? 0 : Math.min(1, R.stiff + safeDt * 0.55);
-      const ease = R.stiff * R.stiff;
-      const rise=bossActive&&!boss?.defeated&&(boss?.state==='leap'||boss?.state==='slam_windup');
-      const watch=highArc>.006||rail;
-      const wide=rail?7.243:rise?7.22:2.89+6.11*ease;
-      R.pos[0] = M.damp(R.pos[0], cx, wide, safeDt);
-      R.pos[1] = M.damp(R.pos[1], cy, wide * 0.8, safeDt);
-      R.pos[2] = M.damp(R.pos[2], cz, watch?7.9:rise?(cz>R.pos[2]?7.6:4.116):3.092, safeDt);
-      R.target[0] = M.damp(R.target[0], tx, rail?5.674:3.0 + 7.0 * ease, safeDt);
-      R.target[1] = M.damp(R.target[1], ty, (watch||rise)?7.45:3.228 + 5.5 * ease, safeDt);
-      R.target[2] = M.damp(R.target[2], tz, 6.0, safeDt);
-      R.fov = M.damp(R.fov, fov, 3.0, safeDt);
-      R.focusZ = M.damp(R.focusZ, fz, 5.0, safeDt);
-    }
-    if(returnToTrack){
-      // Blend AFTER integrating; a second blend on the same spring every
-      // frame would make the exit rate depend on display refresh.
-      const k=M.smoothstep(1.037,2.17,endTime);
-      if(k>0){
-        const influence=1.-Math.pow(1.-k,60*safeDt);
-        R.pos[0]+=(shot.cx-R.pos[0])*influence;R.pos[1]+=(shot.cy-R.pos[1])*influence;R.pos[2]+=(shot.cz-R.pos[2])*influence;
-        R.target[0]+=(shot.tx-R.target[0])*influence;R.target[1]+=(shot.ty-R.target[1])*influence;R.target[2]+=(shot.tz-R.target[2])*influence;
-        R.fov+=(shot.fov-R.fov)*influence;fx+=(px-fx)*k;fy+=(feet+ph*.5-fy)*k;fz+=(pz-fz)*k;
+      // The play clock is no longer running; ease into the results pose.
+      const speed=steady?3.7:7.1;
+      for(let j=0;j<3;j++){
+        R.pos[j]=M.damp(R.pos[j],j===0?cx:j===1?cy:cz,speed,safeDt);
+        R.target[j]=M.damp(R.target[j],j===0?tx:j===1?ty:tz,speed,safeDt);
       }
+      R.fov=M.damp(R.fov,fov,3.,safeDt);
+      R.focusZ=M.damp(R.focusZ,fz,5.,safeDt);
     }
+
     // Whatever the springs do, the hero box stays inside the frame (slides the whole rig, no swing)
     const keep = player && !(follow&&R.pitStop) && !(inVictory&&player.winAnim&&!sealing) && !inBossIntro && !impactShot && mode !== 'title' && mode !== 'gameover' && mode !== 'paused';
-    if (keep) keepInside(R.pos, R.target, R.fov, player, dead, KEEP + 0.03);
+    if (keep) keepInside(R.pos, R.target, R.fov, player, dead, follow ? .104 : locked ? .132 : KEEP + .03);
     const wantFocus = M.clamp(Math.hypot(R.pos[0] - fx, R.pos[1] - fy, R.pos[2] - fz), 2.5, 80.0);
     R.focusDist = (snap||take||impactShot) ? wantFocus : M.damp(R.focusDist, wantFocus, inBossIntro || inVictory ? 4.5 : 10.0, safeDt);
 
@@ -9872,14 +9874,14 @@ void main(){
     }
     R.trauma=steady?0:Math.max(0,R.trauma-safeDt*2.35);
     R.jolt=cam.shake=R.trauma;
-    if(steady||snap){R.kick=R.stamp=0}
+    if(steady||snap||dismount||mode==='playing'){R.kick=R.stamp=0}
     const tau=R.stamp;
     R.stamp+=safeDt;
     const amp=tau>.56?0:R.kick*Math.exp(-tau*8.9);
     cam.shakeOffset[0]=amp*(Math.sin(tau*26)*.104-Math.sin(tau*44)*.037);
     cam.shakeOffset[1]=-amp*(Math.sin(tau*35.2)*.295+Math.sin(tau*21.4)*.052);
     cam.shakeOffset[2]=amp*Math.sin(tau*29.3)*.104;
-    R.rollAngle=amp*Math.sin(tau*22.8)*.0135+(steady?0:shotRoll);
+    R.rollAngle=amp*Math.sin(tau*22.8)*.0135+(steady||dismount||mode==='playing'?0:shotRoll);
 
     cam.pos[0] = R.pos[0];
     cam.pos[1] = R.pos[1] + R.settle;
@@ -10014,25 +10016,52 @@ void main(){
     return n;
   }
 
-  // A resolution step keeps the accumulated picture, so it does not flash one raw, jagged frame
+  // Adaptive scale is only a size change. Keep the validated attachment
+  // layouts, lens history, exposure and joint data. Rebuilding and checking
+  // all the framebuffers here can drain several frames of queued GPU work.
   function resizeKeepingHistory(gl) {
-    const k = _hist ? 'h0' : 'h1', old = T[k], ek = _expo ? 'e1' : 'e0', ex = T[ek], good = _ok && _hdr && !_reset;
-    if (good) { delete T[k]; delete T[ek]; }
-    allocate(gl, _outW, _outH);
-    if (!good) return;
-    if (_ok) {
-      gl.disable(gl.SCISSOR_TEST);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, old.fbo);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T[k].fbo);
-      gl.blitFramebuffer(0, 0, old.w, old.h, 0, 0, _width, _height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ex.fbo);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T[ek].fbo);
-      gl.blitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      _reset = _expoReset = false;
+    if (!_ok || !_hdr || _reset) { allocate(gl, _outW, _outH); return; }
+    const scale=sceneScale(),w=Math.max(2,Math.round(_outW*scale)),h=Math.max(2,Math.round(_outH*scale));
+    if(w===_width&&h===_height)return;
+    const type=gl.TEXTURE_2D;
+    function color(tex,x,y){
+      gl.bindTexture(type,tex);
+      gl.texImage2D(type,0,gl.RGBA16F,x,y,0,gl.RGBA,gl.HALF_FLOAT,null);
     }
-    killTarget(gl, old);
-    killTarget(gl, ex);
+    function depth(tex){
+      gl.bindTexture(type,tex);
+      gl.texImage2D(type,0,_depthFormat24?gl.DEPTH_COMPONENT24:gl.DEPTH_COMPONENT16,
+        w,h,0,gl.DEPTH_COMPONENT,_depthFormat24?gl.UNSIGNED_INT:gl.UNSIGNED_SHORT,null);
+    }
+    function fit(t,x,y){
+      if(!t||(t.w===x&&t.h===y))return;
+      color(t.tex,x,y);
+      if(t.tex2)color(t.tex2,x,y);
+      t.w=x;t.h=y;
+    }
+    // Blit into the unused half of the temporal pair before changing the
+    // source. The next scene resolve must read from that new destination.
+    const src=_hist?T.h0:T.h1, dst=_hist?T.h1:T.h0;
+    gl.disable(gl.SCISSOR_TEST);
+    fit(dst,w,h);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,src.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,dst.fbo);
+    gl.blitFramebuffer(0,0,src.w,src.h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    _hist^=1;
+    fit(src,w,h);
+    _width=_grab.width=w;_height=_grab.height=h;
+    _hw=(w+1)>>1;_hh=(h+1)>>1;
+    color(_sceneColorTex,w,h);color(_gbufTex,w,h);depth(_sceneDepthTex);
+    color(_grab.color,w,h);depth(_grab.depth);
+    fit(T.dof,w,h);
+    for(const t of [T.ao,T.ssr,T.pre,T.ga,T.fill,T.half])fit(t,_hw,_hh);
+    for(const t of [T.shaft,T.bloom])fit(t,(_hw+1)>>1,(_hh+1)>>1);
+    gl.bindTexture(type,null);
+    // A viewport resize while scaled down may have picked the smaller
+    // actor tile. Grow it once on recovery; don't discard poses on a cut.
+    if(sidecar&&sidecar.side<512&&w*h>9e5)makeRigTile(gl);
+    else if(sidecar){sidecar.w=w;sidecar.h=h}
   }
 
   const _hot = new Float32Array(16);
@@ -22546,17 +22575,27 @@ function drawCoals(alpha){
 
 // A short shoulder dolly. The camera can swing around the runner while
 // moving. It eases home after release; the course never changes direction.
-const arm=City.arm={pointer:null,offset:0,lift:0,yaw:0,pitch:0,grace:0};
+const arm=City.arm={pointer:null,offset:0,lift:0,yaw:0,pitch:0,spin:0,tiltSpeed:0,grace:0};
 function dropArm(){
  if(arm.pointer?.owner?.style)arm.pointer.owner.style.cursor='';
  arm.pointer=null;
 }
 City.settleView=function(){
- dropArm();arm.offset=arm.lift=arm.yaw=arm.pitch=arm.grace=0
+ dropArm();arm.offset=arm.lift=arm.yaw=arm.pitch=arm.spin=arm.tiltSpeed=arm.grace=0
 };
+  // A damped, rate-limited shoulder mount. Reverse a drag/stick or
+  // release it: angular velocity goes through zero instead of changing sign
+  // in a frame. The automatic travel camera never writes into this arm.
+  function hinge(key,rate,goal,dt,speed,w){
+    const d=clamp(arm[key]-goal,-2*speed/w,2*speed/w);
+    const q=arm[rate]+w*d,decay=exp(-w*dt);
+    arm[key]+=(d+dt*q)*decay-d;
+    arm[rate]=(arm[rate]-dt*w*q)*decay;
+    if(!goal&&abs(arm[key])<.00012&&abs(arm[rate])<.0018)arm[key]=arm[rate]=0;
+  }
 City.operateView=function(dt,enabled){
  if(!enabled){
-    if(arm.yaw||arm.pitch||arm.pointer||arm.grace)this.settleView();
+    if(arm.yaw||arm.pitch||arm.spin||arm.tiltSpeed||arm.pointer||arm.grace)this.settleView();
     return arm
  }
  let i=SDR.Input,stick=i.lookX||i.lookY;
@@ -22565,13 +22604,10 @@ City.operateView=function(dt,enabled){
  }else if(arm.pointer?.drag)arm.grace=.669;
  else if(arm.grace>0)arm.grace-=dt*(1.+.073*abs(State.player?.vx||0));
  else arm.lift=arm.offset=0;
- let speed=stick||arm.pointer?.drag?14.32:4.162;
- // Rate limiting bounds the parallax at the edges of even a narrow display.
- let delta=1-exp(-dt*speed);
- arm.yaw+=clamp((arm.offset-arm.yaw)*delta,-3.431*dt,3.431*dt);
- arm.pitch+=clamp((arm.lift-arm.pitch)*delta,-2.684*dt,2.684*dt);
- if(!arm.offset&&abs(arm.yaw)<.0001)arm.yaw=0;
- if(!arm.lift&&abs(arm.pitch)<.0001)arm.pitch=0;
+   const quiet=State.settings.stabilize,free=stick||arm.pointer?.drag;
+   const w=free?19.:quiet?6.4:8.24;
+   hinge('yaw','spin',arm.offset,dt,quiet?1.32:2.24,w);
+   hinge('pitch','tiltSpeed',arm.lift,dt,quiet?.85:1.48,w);
  return arm
 };
 const aimCanvas=e=>e.target?.id==='game-canvas'&&State.mode==='playing'&&
@@ -31674,11 +31710,32 @@ float ggx(vec3 N,vec3 V,vec3 L,float r){vec3 H=normalize(V+L);float a=r*r,a2=a*a
     const g = _half; if (g.bad) return null; const src = gl.getParameter(gl.FRAMEBUFFER_BINDING), vp = gl.getParameter(gl.VIEWPORT), W = vp?.[2], H = vp?.[3]; if (!src || !W || !H) return null;
     const w = W >> 1, h = H >> 1; g.width = W; g.height = H;
     if (g.w !== w || g.h !== h) {
-      if (g.fbo) { gl.deleteFramebuffer(g.fbo); gl.deleteTexture(g.color); gl.deleteTexture(g.depth); } g.w = w; g.h = h;
-      const mk = function (f, k) { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, f, w, h); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, k); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, k); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
-      g.color = mk(gl.R11F_G11F_B10F, gl.LINEAR); g.depth = mk(gl.DEPTH_COMPONENT24, gl.NEAREST); g.fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, g.fbo);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, g.color, 0); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, g.depth, 0);
-      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { g.bad = true; gl.bindFramebuffer(gl.FRAMEBUFFER, src); return null; }
+      // Refraction follows the scene lens. Only a new attachment layout
+      // needs a completeness query; a scale change keeps the same formats.
+      const fresh=!g.fbo;
+      const size=(tex,f,fmt,type,filter)=>{
+        if(!tex)tex=gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D,tex);
+        gl.texImage2D(gl.TEXTURE_2D,0,f,w,h,0,fmt,type,null);
+        if(fresh){
+          gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,filter);
+          gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,filter);
+          gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        }
+        return tex;
+      };
+      g.w=w;g.h=h;
+      g.color=size(g.color,gl.R11F_G11F_B10F,gl.RGB,gl.UNSIGNED_INT_10F_11F_11F_REV,gl.LINEAR);
+      g.depth=size(g.depth,gl.DEPTH_COMPONENT24,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,gl.NEAREST);
+      if(fresh){
+        g.fbo=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,g.fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,g.color,0);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,g.depth,0);
+        if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){
+          g.bad=true;gl.bindFramebuffer(gl.FRAMEBUFFER,src);return null;
+        }
+      }
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, src); gl.readBuffer(gl.COLOR_ATTACHMENT0); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, g.fbo);
     gl.blitFramebuffer(0, 0, W, H, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR); gl.blitFramebuffer(0, 0, W, H, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);

@@ -10,6 +10,8 @@ Krag Ironjaw took the three cores that power the Crown Works. Get the water movi
 
 The entire 3D game runs in [one HTML file](index.html). That includes the renderer, physics, procedurally built characters and environments, interface, and embedded sound effects. No install, build step or external assets. The five pictures on this page are in-game captures, not files the game loads.
 
+**V7.1 · Camera update.** Turn on a ledge and the horizon stays put. Sprint long enough and the view eases ahead. On a jump, the camera makes room for the landing, including moving lifts and the lower route if you miss a platform. At each flag, the camera waits for Dario to land before moving in for the close-up.
+
 ## Work orders
 
 | 01 · Sunlit Aqueduct | 02 · Limestone Viaduct |
@@ -36,6 +38,8 @@ The entire 3D game runs in [one HTML file](index.html). That includes the render
 | Fire / aim | **F** / left-click the target |
 | Look around / change camera | Right-drag / **C** |
 | Pause / Workshop | **P** or **Esc** / **F2** |
+
+**Camera comfort:** Press **C** to cycle through Follow, Close and Wide. For less camera travel, open **Workshop (F2)** and enable **Steady camera**. You can still look around manually.
 
 **Touch:** Use landscape for a wider view. **Far / Near** moves in depth. Slide up on **Run** to jump. Tap the scenery to aim.
 
