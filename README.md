@@ -10,7 +10,7 @@ Krag Ironjaw took the three cores that power the Crown Works. Get the water movi
 
 The entire 3D game runs in [one HTML file](index.html). That includes the renderer, physics, procedurally built characters and environments, interface, and embedded sound effects. No install, build step or external assets. The five pictures on this page are in-game captures, not files the game loads.
 
-**V7.2 · Movement and jumps.** Release the controls and Dario plants his boots. Reverse and he leans into the turn. Tap for a short hop, hold for height, or get a running start to clear a gap. A jump pressed just before landing or just after stepping off an edge still counts.
+**V7.3 · Smoother frame times.** The game prepares the Viaduct’s wet ground cover while Dario slides down the flagpole. During the fight with Krag, the renderer skips work that never made it into the picture. The same lighting, rain, shadows and character detail stay on screen.
 
 ## Work orders
 

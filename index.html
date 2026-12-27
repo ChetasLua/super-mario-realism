@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <!--
-Super Dario — The Crown Conduit | v7.2 | independent, noncommercial project by ChetasLua.
+Super Dario — The Crown Conduit | v7.3 | independent, noncommercial project by ChetasLua.
 No affiliation, sponsorship, authorization or endorsement by any other rights holder
 is claimed. All third-party rights are reserved. Public access is not an open-source
 license or a grant of third-party rights. See LEGAL.md in the project repository.
@@ -3694,8 +3694,8 @@ This file is self-contained. Where available, browser storage keeps a local chec
     ['albedoTex', 'normalHeightTex', 'ormSssTex'].forEach(function (k) { const t = m[k]; if (t && !seen.has(t)) { seen.add(t); gl.deleteTexture(t); } m[k] = null; });
   }
   function freeGround(gl) { if (Textures.ground) { gl.deleteTexture(Textures.ground.albedoHeight); gl.deleteTexture(Textures.ground.normalRough); Textures.ground = null; } }
-  function fill(set, m) {
-    const t = _baker.set(set);
+  function fill(set, m, betweenFrames = false) {
+    const t = _baker.set(set, betweenFrames);
     if (t) { m.size = t.size; m.albedoTex = t.albedoTex; m.normalHeightTex = t.normalHeightTex; m.ormSssTex = t.ormSssTex; }
     return !!t;
   }
@@ -3782,19 +3782,20 @@ This file is self-contained. Where available, browser storage keeps a local chec
       Textures.baked = true;
       Textures.level = -1;
       Textures.useLevel(Math.max(0, level));
+      if (_baker) _baker.prepareSets();
       Textures.bakeTimeMs = +(performance.now() - t0).toFixed(2);
       return Textures;
     },
 
     // Called first in every level load: frees the sets this level does not use, bakes the ones it does.
-    useLevel(i) {
+    useLevel(i, betweenFrames = false) {
       if (!_gl || !Textures.baked || Textures.level === i) return;
       const t0 = performance.now(), gl = _gl, M = Textures.materials, want = LEVEL_SETS.all.concat(LEVEL_SETS[i] || []);
       const previous=Textures.level;
       Textures.level = i;
       Textures._buildSemanticPresets(i);
       if (_baker) {
-        _baker.begin();
+        _baker.begin(betweenFrames);
         for (const n in SDR.TextureBakes.SETS) { const m = M[n === 'leaf' ? 'foliage' : n]; if (m.albedoTex && want.indexOf(n) < 0) freeSet(gl, m); }
         want.forEach(function (n) { const m = M[n === 'leaf' ? 'foliage' : n]; if (m && !m.albedoTex) fill(n, m); });
         const L = GROUND_LAYERS[i] || GROUND_LAYERS[0];
@@ -3929,7 +3930,7 @@ This file is self-contained. Where available, browser storage keeps a local chec
         });
       }
     },
-    onLevelLoad(i) { Textures.useLevel(i); this.cooldown=0; },
+    onLevelLoad(i) { Textures.useLevel(i, true); this.cooldown=0; },
     update(dt) {
       // Load one material at a time during the flag dismount. Never replace
       // the active zone's samplers while it is still visible.
@@ -3941,7 +3942,7 @@ This file is self-contained. Where available, browser storage keeps a local chec
       for(const name of next){
         const m=Textures.materials[name];
         if(m&&!m.albedoTex&&!m.failed){
-          if(!fill(name,m))m.failed=true;
+          if(!fill(name,m,true))m.failed=true;
           return;
         }
       }
@@ -4460,6 +4461,7 @@ void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec4 n=texelFetch(tN,p,0),r=texelFe
   // Everything between begin() and end() leaves the caller's GL state as it was. Null when float targets are missing.
   function create(gl, scale, aniso) {
     if (typeof gl.texStorage2D !== 'function' || !(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))) return null;
+    const checked = new Set();
     const progs = {}, vao = gl.createVertexArray(), fbo = gl.createFramebuffer(); let scratch = {}, saved = null, depth = 0;
     // start every compile now and ask about it only on first use, so the driver can work in parallel
     const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, VS); gl.compileShader(vs);
@@ -4480,26 +4482,48 @@ void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec4 n=texelFetch(tN,p,0),r=texelFe
     const outputs = function (size) { const lv = Math.log2(size) + 1, t = []; for (let i = 0; i < 3; i++) t.push(texture(gl, size, 0, 0, gl.RGBA8, lv, aniso)); return t; };
     const done = function (size, t) { units(null); for (let i = 0; i < 3; i++) { gl.bindTexture(gl.TEXTURE_2D, t[i]); gl.generateMipmap(gl.TEXTURE_2D); } gl.bindTexture(gl.TEXTURE_2D, null); return { size, albedoTex: t[0], normalHeightTex: t[1], ormSssTex: t[2] }; };
     const B = {
-      begin() {
+      // Link-status and location queries can otherwise land on the first
+      // rainy or volcanic frame. The actual maps still stream one at a time.
+      prepareSets() {
+        B.begin();
+        const inputs = ['uSize', 'uVar', 'uSeed', 'uMod'];
+        for (const k in SRC) {
+          const u = use(k);
+          if (u) inputs.forEach(u);
+        }
+        B.end();
+      },
+      begin(betweenFrames = false) {
         if (depth++) return; const P = function (x) { return gl.getParameter(x); };
-        saved = { flags: [gl.BLEND, gl.DEPTH_TEST, gl.CULL_FACE, gl.SCISSOR_TEST].map(function (f) { const on = gl.isEnabled(f); gl.disable(f); return [f, on]; }), vp: P(gl.VIEWPORT), mask: P(gl.COLOR_WRITEMASK), dfb: P(gl.DRAW_FRAMEBUFFER_BINDING), rfb: P(gl.READ_FRAMEBUFFER_BINDING), act: P(gl.ACTIVE_TEXTURE), prog: P(gl.CURRENT_PROGRAM), vao: P(gl.VERTEX_ARRAY_BINDING), tex: [] };
+        // Loading a chapter and staging the next material both happen
+        // outside the render passes. All four channels are already on.
+        // A live COLOR_WRITEMASK query can drain the whole GPU queue.
+        // Keep the general save/restore path for on-demand in-pass bakes.
+        const mask = betweenFrames ? null : P(gl.COLOR_WRITEMASK);
+        saved = { flags: [gl.BLEND, gl.DEPTH_TEST, gl.CULL_FACE, gl.SCISSOR_TEST].map(function (f) { const on = gl.isEnabled(f); gl.disable(f); return [f, on]; }), vp: P(gl.VIEWPORT), mask, dfb: P(gl.DRAW_FRAMEBUFFER_BINDING), rfb: P(gl.READ_FRAMEBUFFER_BINDING), act: P(gl.ACTIVE_TEXTURE), prog: P(gl.CURRENT_PROGRAM), vao: P(gl.VERTEX_ARRAY_BINDING), tex: [] };
         for (let i = 0; i < 3; i++) { gl.activeTexture(gl.TEXTURE0 + i); saved.tex.push([P(gl.TEXTURE_BINDING_2D), P(gl.TEXTURE_BINDING_2D_ARRAY)]); }
-        gl.colorMask(true, true, true, true); gl.bindVertexArray(vao); units(null);
+        if (mask) gl.colorMask(true, true, true, true);
+        gl.bindVertexArray(vao); units(null);
       },
       end() {
         if (--depth) return; const S = saved;
         for (const k in scratch) scratch[k].forEach(function (t) { gl.deleteTexture(t); }); scratch = {};
         target(1, 1); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, S.dfb); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, S.rfb); gl.useProgram(S.prog); gl.bindVertexArray(S.vao);
         for (let i = 0; i < 3; i++) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, S.tex[i][0]); gl.bindTexture(gl.TEXTURE_2D_ARRAY, S.tex[i][1]); }
-        gl.activeTexture(S.act); gl.viewport(S.vp[0], S.vp[1], S.vp[2], S.vp[3]); gl.colorMask(S.mask[0], S.mask[1], S.mask[2], S.mask[3]); S.flags.forEach(function (f) { if (f[1]) gl.enable(f[0]); });
+        gl.activeTexture(S.act); gl.viewport(S.vp[0], S.vp[1], S.vp[2], S.vp[3]);
+        if (S.mask) gl.colorMask(S.mask[0], S.mask[1], S.mask[2], S.mask[3]);
+        S.flags.forEach(function (f) { if (f[1]) gl.enable(f[0]); });
       },
-      set(name) {
-        const S = SETS[name]; if (!S) return null; const size = Math.max(128, Math.round(S.size * scale)); B.begin();
+      set(name, betweenFrames = false) {
+        const S = SETS[name]; if (!S) return null; const size = Math.max(128, Math.round(S.size * scale)); B.begin(betweenFrames);
         let u = use(S.src), res = null;
         if (u && progs._finish) {
           const sc = scratch[size] || (scratch[size] = [texture(gl, size, 0, 0, gl.RGBA16F, Math.log2(size) + 1), texture(gl, size, 0, 0, gl.RGBA8, 1), texture(gl, size, 0, 0, gl.RGBA8, 1)]);
           units(null); target(size, 3); attach(sc);
-          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+          // Same 16F/8/8 immutable layout for each size within this
+          // context. Validate a new layout once, retry any failure.
+          if (checked.has(size) || gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+            checked.add(size);
             gl.uniform1f(u('uSize'), size); gl.uniform1f(u('uVar'), S.var || 0); gl.uniform1f(u('uSeed'), S.seed || 0); gl.uniform1f(u('uMod'), S.mod || 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
             const t = outputs(size); target(size, 3); attach(t); units(sc); gl.generateMipmap(gl.TEXTURE_2D); u = use('_finish'); samplers(u, ['tH', 'tA', 'tR']);
             gl.uniform1f(u('uSize'), size); gl.uniform1f(u('uDepth'), S.depth); gl.uniform1f(u('uCav'), S.cav); gl.uniform1f(u('uMoss'), S.moss); gl.uniform1f(u('uWide'), S.wide === undefined ? 1.6 : S.wide); gl.uniform4fv(u('uDirt'), S.dirt); gl.uniform4fv(u('uWear'), S.wear); gl.uniform1f(u('uWearRough'), S.wearRough);
@@ -4959,7 +4983,10 @@ void main() {
     if(iItem.y < -19.) vLocP.y+=.191*sc.y;
   }
   // Tailored pieces carry a surface code and dye rather than a tangent.
-  if (aTangent.w < -1.5) {
+#ifndef SCULPT
+  if (aTangent.w < -1.5)
+#endif
+  {
     vTint = vec4(aTangent.xyz * vTint.rgb, aTangent.w);
     if(aTangent.w<=-86.99&&aTangent.w>-87.81)vUV=aUV*.36363636;
     vWorldT = vec4(normalize(cross(abs(N.y) < 0.97 ? vec3(0,1,0) : vec3(1,0,0),N)),1.);
@@ -5048,10 +5075,16 @@ uniform float uEmissiveMasked;
 uniform float uSelfLight;           // 0 for real metal: its colour comes from reflections
 uniform float uMolten;              // 1 for lava: heat ramp
 uniform float uMicroScale;
+// Unwrapped moving parts always use local UVs and the bead/soak model.
+// Specialise only these two invariants. Leave the light, rain and dye live.
+#ifdef TAILORED
+const float uActor = 1.0, uTriplanar = 0.0;
+#else
+uniform float uActor;
 uniform float uTriplanar;           // tiles per unit, 0 = mesh UV
+#endif
 uniform float uBodyTint;
 uniform float uLift;
-uniform float uActor;               // 1 = player, enemies, boss
 uniform int uFootCount;
 uniform vec4 uSoles[10];
 uniform vec4 uSoleAxes[10];
@@ -5601,6 +5634,7 @@ void main() {
 
   // ---- use and weather, on everything. World things by position, moving things by their own surface.
   vec4 wn = uActor > 0.01 ? texture(uNoiseTex, (abs(vLocN.y) > 0.6 ? vLocP.xz : vLocP.xy + vLocP.zz) * 0.83 + 0.19) : nFine;
+#ifndef SCULPT
   bool stony = uPorosity > 0.6 && metal < 0.5 && uKind < 0.5 && uActor < 0.5 && uThin < 0.5;
   float dryness = 1.0 - clamp(uGlobalWetness * 1.6 - 0.2, 0.0, 1.0);
   float ground = 0.0;
@@ -5661,9 +5695,14 @@ void main() {
     rough = mix(rough, 0.92, vItem.w * 0.7);
   }
 
+#endif
   // Detailed actors share a draw across dye boundaries. All parts use the scene's
   // shadow maps, probes, direct GGX lights, skin transmission and wet surface layer.
-#if defined(SCULPT) || defined(TRANSPARENT)
+#ifdef SCULPT
+  // shape() stores -(finish + 2 + baked shade) in every vertex. This
+  // program is bound only for opaque sdr3_ meshes, never for terrain.
+  int finish = max(0, int(floor(-vTint.a-1.5)));
+#elif defined(TRANSPARENT)
   int finish = int(floor(-vTint.a-1.5));
 #else
   // Branch-specialised terrain: film and brick pixels never have to
@@ -5672,7 +5711,10 @@ void main() {
 #endif
   vec3 hotDye = vec3(0.0);
   float nap=0.0;
-  if(finish>=0){
+#ifndef SCULPT
+  if(finish>=0)
+#endif
+  {
     vec3 dye=max(vec3(.001),vTint.rgb);
     bool denim=finish==41, jersey=finish==46, padded=finish==64||denim||jersey||finish==45||finish==47||finish==6;
     bool eye=finish==42, flesh=finish==40, hair=finish==43||finish==53;
@@ -5782,125 +5824,127 @@ void main() {
       hotDye=finish==36?vAlb*(.493+.091*sin(uTime*6.5)):vec3(.0);
       rough=finish==36?.534:.428;
     }
-    if(finish==61){
-      // Heat moves up the flue. Two advected octaves shear apart to reveal
-      // white-hot gas just above the clinker and cooled smoke at the crown.
-      vec2 hp=vUV*(1./2.75);
-      float tm=uTime*.49;
-      float seed=floor(vWorldPos.x*.053+.4);
-      vec2 uv1=vec2(hp.x*.82+seed*.396,hp.y*.53-tm*.277);
-      vec4 q1=textureLod(uNoiseTex,uv1,0.);
-      vec4 q2=textureLod(uNoiseTex,uv1*2.7+vec2(.04*tm+.207*q1.g,.122*tm),0.);
-      vec4 q3=textureLod(uNoiseTex,uv1*vec2(6.62,4.01)+.103*q2.gr,0.);
-      float swirl=.50*q1.r+.29*q2.g+.21*q3.r;
-      float wall=abs(2.*hp.x-1.);
-      float heat=clamp(1.-hp.y*.91-.48*wall*wall+.33*cos(hp.y*3.-1.17)+1.36*(swirl-.6),0.,1.);
-      heat*=.65+.35*smoothstep(.03,.32,hp.y);
-      float a=smoothstep(.034,.87,heat);
-      hotDye=vec3(1.,.067,.005)*(.035+.74*a)+vec3(1.,.279,.016)*pow(a,4.)*1.21;
-      hotDye+=vec3(1.,.58,.102)*2.38*smoothstep(.814,.982,heat);
-      hotDye*=mix(.79,.438,smoothstep(96.,105.,vWorldPos.x));
-      albedo=vec3(.011,.003,.002);metal=0.;rough=.98;
-    }else if(finish==62||finish==63){
-      float patina=smoothstep(.31,.83,.55*wn.g+.45*wn.r+grit*.532);
-      float edge=smoothstep(.81,.995,nh.a);
-      metal=finish==62?mix(.86,.31,patina):.062;
-      rough=finish==62?.34+.42*patina:.864;
-      wN=sn(mix(N,grain,finish==62?.36:.71),N);
-      albedo=mix(vAlb,mix(vAlb*.617,vec3(.24,.056,.022),.46),patina*(finish==62?.97:.16))*(.82+.42*grit+.38*wear);
-      if(finish==62)albedo+=vec3(.093,.075,.063)*edge;
-    }
-    if(finish==64){
-      // A woven border follows the swallowtail. The three-pointed crown
-      // uses the cloth's undeformed metric, so the weave never swims.
-      vec2 b=vUV;
-      float u=b.x,v=b.y;
-      float m=u-.2057*u*u*u*(1.-abs(2.*v-1.));
-      float dist=min(min(u,1.-u)*1.95,min(v,1.-v));
-      vec2 c=vec2((m-.415)*1.95,v-.499);
-      float x=abs(c.x), y=c.y;
-      float aa=clamp(fwidth(c.x)+fwidth(c.y),.004,.036);
-      float edge=min(min(y+.141,.212+(y+.138)*.277-x),y<.032?1.:max(.231-1.34*x,-.108+1.036*x)-y);
-      float dials=min(length(vec2(x-.313,y-.215)),length(vec2(x,y-.266)));
-      edge=max(edge,min(.217-x,.019-abs(y+.201)));
-      edge=max(edge,.033-dials);
-      float crest=smoothstep(-aa*.5,aa*.5,edge);
-      float braid=max(1.-smoothstep(.033,.033+aa*.69,dist),1.-smoothstep(.004,.004+aa*.71,abs(dist-.066)));
-      float gold=max(crest,braid);
-      float light=smoothstep(-.061,.124,vItem.x*1.35-u-.115);
-      float tracer=exp(-33.*abs(vItem.x*1.35-u-.126));
-      float rim=1.-smoothstep(.1,.17,dist);
-      vec3 field=mix(vec3(.64,.009,.011),vec3(.012,.149,.277),light);
-      field*=1.-rim*.421;
-      float napWeave=.88+grit*.232+.104*thread;
-      vec3 trim=vec3(1.,.571,.089)*(1.+.15*thread)*(1.-.234*rim);
-      albedo=mix(field,trim,gold)*napWeave;
-      float jewel=1.-smoothstep(.045,.045+aa,abs(c.x)*1.14+abs(c.y+.039)*.624);
-      albedo=mix(albedo,vec3(.032,.396,.511),jewel);
-      metal=gold*.536;rough=mix(.745,.419,gold);
-      sssAmt=.724*(1.-.75*gold)*uSssEnabled;
-      sssTint=mix(vec3(.99,.12,.038),vec3(.06,.41,.833),light);
-      hotDye=vec3(.078,1.24,1.89)*(tracer*.816+jewel*.351+light*.025)+trim*gold*.165;
-    }
-    if(finish>=65 && finish<=69){
-      // The brick dye varies per fired block. Baked porosity and micro-height
-      // live in material space; soot does not swim as the block is bumped.
-      float vein=clamp(.56*wn.b+.24*wn.r+.20*nh.a+grit*.326,0.,1.);
-      float soot=smoothstep(.058,.74,vein);
-      bool raw=finish==65||finish==66;
-      metal=finish==68?.712:finish==67?.165:0.;
-      rough=clamp((raw?.82:finish==69?.738:finish==67?.341:.446)+.23*(vein-.5),.221,.97);
-      wN=sn(mix(N,grain,raw?.978:finish==69?.91:finish==68?.435:.672),N);
-      albedo=vAlb*(.409+.621*soot+.34*grit+.212*nh.a);
-      if(raw){
-        float chalk=smoothstep(.62,.817,vein+.067*nh.a);
-        albedo=mix(albedo,vec3(.586,.464,.344)*(.3+.54*nh.a),chalk*(finish==65?.18:.118));
-        albedo*=.684+.482*nh.a+.319*(mic.r-.5);
-        ao*=.698+.318*nh.a;
-        float spores=smoothstep(.63,.91,.68*wn.g+.32*wn.r+.46*grit)*(.14+.63*max(N.y,0.));
-        albedo=mix(albedo,vec3(.058,.087,.024),spores*uGlobalWetness);
-        if(vItem.w>.01)albedo*=mix(.97,.231,smoothstep(.017,.021,abs(wn.r-.44+grit*.062))<.5?.889:0.);
+    if (finish >= 61 && finish <= 75) {
+      if(finish==61){
+        // Heat moves up the flue. Two advected octaves shear apart to reveal
+        // white-hot gas just above the clinker and cooled smoke at the crown.
+        vec2 hp=vUV*(1./2.75);
+        float tm=uTime*.49;
+        float seed=floor(vWorldPos.x*.053+.4);
+        vec2 uv1=vec2(hp.x*.82+seed*.396,hp.y*.53-tm*.277);
+        vec4 q1=textureLod(uNoiseTex,uv1,0.);
+        vec4 q2=textureLod(uNoiseTex,uv1*2.7+vec2(.04*tm+.207*q1.g,.122*tm),0.);
+        vec4 q3=textureLod(uNoiseTex,uv1*vec2(6.62,4.01)+.103*q2.gr,0.);
+        float swirl=.50*q1.r+.29*q2.g+.21*q3.r;
+        float wall=abs(2.*hp.x-1.);
+        float heat=clamp(1.-hp.y*.91-.48*wall*wall+.33*cos(hp.y*3.-1.17)+1.36*(swirl-.6),0.,1.);
+        heat*=.65+.35*smoothstep(.03,.32,hp.y);
+        float a=smoothstep(.034,.87,heat);
+        hotDye=vec3(1.,.067,.005)*(.035+.74*a)+vec3(1.,.279,.016)*pow(a,4.)*1.21;
+        hotDye+=vec3(1.,.58,.102)*2.38*smoothstep(.814,.982,heat);
+        hotDye*=mix(.79,.438,smoothstep(96.,105.,vWorldPos.x));
+        albedo=vec3(.011,.003,.002);metal=0.;rough=.98;
+      }else if(finish==62||finish==63){
+        float patina=smoothstep(.31,.83,.55*wn.g+.45*wn.r+grit*.532);
+        float edge=smoothstep(.81,.995,nh.a);
+        metal=finish==62?mix(.86,.31,patina):.062;
+        rough=finish==62?.34+.42*patina:.864;
+        wN=sn(mix(N,grain,finish==62?.36:.71),N);
+        albedo=mix(vAlb,mix(vAlb*.617,vec3(.24,.056,.022),.46),patina*(finish==62?.97:.16))*(.82+.42*grit+.38*wear);
+        if(finish==62)albedo+=vec3(.093,.075,.063)*edge;
       }
-      if(finish==67){
-        float fissure=1.-smoothstep(.014,.064,abs(wn.r-.428+grit*.131));
-        hotDye=vec3(3.76,.397,.02)*fissure*smoothstep(.322,.69,wn.b)*(.819+.18*sin(3.2*uTime+.72*vWorldPos.x));
+      else if(finish==64){
+        // A woven border follows the swallowtail. The three-pointed crown
+        // uses the cloth's undeformed metric, so the weave never swims.
+        vec2 b=vUV;
+        float u=b.x,v=b.y;
+        float m=u-.2057*u*u*u*(1.-abs(2.*v-1.));
+        float dist=min(min(u,1.-u)*1.95,min(v,1.-v));
+        vec2 c=vec2((m-.415)*1.95,v-.499);
+        float x=abs(c.x), y=c.y;
+        float aa=clamp(fwidth(c.x)+fwidth(c.y),.004,.036);
+        float edge=min(min(y+.141,.212+(y+.138)*.277-x),y<.032?1.:max(.231-1.34*x,-.108+1.036*x)-y);
+        float dials=min(length(vec2(x-.313,y-.215)),length(vec2(x,y-.266)));
+        edge=max(edge,min(.217-x,.019-abs(y+.201)));
+        edge=max(edge,.033-dials);
+        float crest=smoothstep(-aa*.5,aa*.5,edge);
+        float braid=max(1.-smoothstep(.033,.033+aa*.69,dist),1.-smoothstep(.004,.004+aa*.71,abs(dist-.066)));
+        float gold=max(crest,braid);
+        float light=smoothstep(-.061,.124,vItem.x*1.35-u-.115);
+        float tracer=exp(-33.*abs(vItem.x*1.35-u-.126));
+        float rim=1.-smoothstep(.1,.17,dist);
+        vec3 field=mix(vec3(.64,.009,.011),vec3(.012,.149,.277),light);
+        field*=1.-rim*.421;
+        float napWeave=.88+grit*.232+.104*thread;
+        vec3 trim=vec3(1.,.571,.089)*(1.+.15*thread)*(1.-.234*rim);
+        albedo=mix(field,trim,gold)*napWeave;
+        float jewel=1.-smoothstep(.045,.045+aa,abs(c.x)*1.14+abs(c.y+.039)*.624);
+        albedo=mix(albedo,vec3(.032,.396,.511),jewel);
+        metal=gold*.536;rough=mix(.745,.419,gold);
+        sssAmt=.724*(1.-.75*gold)*uSssEnabled;
+        sssTint=mix(vec3(.99,.12,.038),vec3(.06,.41,.833),light);
+        hotDye=vec3(.078,1.24,1.89)*(tracer*.816+jewel*.351+light*.025)+trim*gold*.165;
       }
-      if(finish==68){
-        float corrosion=smoothstep(.548,.832,wn.b*.55+wn.r*.35+nh.a*.10+.54*grit);
-        albedo=mix(albedo,vec3(.167,.041,.014),corrosion*.61);
-        rough=mix(rough,.864,corrosion);metal*=1.-.756*corrosion;
+      else if(finish>=65 && finish<=69){
+        // The brick dye varies per fired block. Baked porosity and micro-height
+        // live in material space; soot does not swim as the block is bumped.
+        float vein=clamp(.56*wn.b+.24*wn.r+.20*nh.a+grit*.326,0.,1.);
+        float soot=smoothstep(.058,.74,vein);
+        bool raw=finish==65||finish==66;
+        metal=finish==68?.712:finish==67?.165:0.;
+        rough=clamp((raw?.82:finish==69?.738:finish==67?.341:.446)+.23*(vein-.5),.221,.97);
+        wN=sn(mix(N,grain,raw?.978:finish==69?.91:finish==68?.435:.672),N);
+        albedo=vAlb*(.409+.621*soot+.34*grit+.212*nh.a);
+        if(raw){
+          float chalk=smoothstep(.62,.817,vein+.067*nh.a);
+          albedo=mix(albedo,vec3(.586,.464,.344)*(.3+.54*nh.a),chalk*(finish==65?.18:.118));
+          albedo*=.684+.482*nh.a+.319*(mic.r-.5);
+          ao*=.698+.318*nh.a;
+          float spores=smoothstep(.63,.91,.68*wn.g+.32*wn.r+.46*grit)*(.14+.63*max(N.y,0.));
+          albedo=mix(albedo,vec3(.058,.087,.024),spores*uGlobalWetness);
+          if(vItem.w>.01)albedo*=mix(.97,.231,smoothstep(.017,.021,abs(wn.r-.44+grit*.062))<.5?.889:0.);
+        }
+        if(finish==67){
+          float fissure=1.-smoothstep(.014,.064,abs(wn.r-.428+grit*.131));
+          hotDye=vec3(3.76,.397,.02)*fissure*smoothstep(.322,.69,wn.b)*(.819+.18*sin(3.2*uTime+.72*vWorldPos.x));
+        }
+        if(finish==68){
+          float corrosion=smoothstep(.548,.832,wn.b*.55+wn.r*.35+nh.a*.10+.54*grit);
+          albedo=mix(albedo,vec3(.167,.041,.014),corrosion*.61);
+          rough=mix(rough,.864,corrosion);metal*=1.-.756*corrosion;
+        }
+        if(finish==69)albedo*=mix(.55,1.27,alb4.g+.074*grit);
       }
-      if(finish==69)albedo*=mix(.55,1.27,alb4.g+.074*grit);
-    }
-    if(finish==70||finish==71||finish==72){
-      bool field=finish==70,cabinet=finish==72;
-      float peen=clamp(.48*wn.r+.45*nh.a+.44*grit+.17*wn.g,0.,1.);
-      float stamps=smoothstep(.697,.889,peen);
-      metal=cabinet?.657:.932;
-      rough=clamp((field?.244:cabinet?.381:.176)+.179*(peen-.48),.13,.617);
-      wN=sn(mix(N,grain,cabinet?.231:field?.088:.057),N);
-      albedo=vAlb*(.874+.231*peen-.411*stamps);
-      hotDye=albedo*(cabinet?.227:field?.247:.364);
-    }
-    if(finish>=73 && finish<=75){
-      // Pits in the baked enamel, chalky verdigris on the worn rim.
-      vec2 relief=vec2(vLocP.x+vLocP.z*.521+vLocP.y*.012,vLocP.y);
-      vec3 weld=textureLod(uNoiseTex,relief*vec2(1.34,.257),1.).rgb;
-      vec3 mottling=textureLod(uNoiseTex,relief*.458+vec2(.073,.152),.0).rgb;
-      float nick=smoothstep(.621,.779,.36*weld.b+.45*mottling.g+.254*wn.g+grit*.46);
-      float scrape=clamp(.36*wn.g+.39*wn.r+.29*weld.r+.48*grit,0.,1.);
-      float lime=smoothstep(.32,.861,.72*mottling.r+.16*weld.b+.267*scrape);
-      float bruise=1.-.26*smoothstep(.66,.84,wn.b+grit*.14);
-      bool green=finish==73;
-      vec3 paint=green?mix(vAlb,vec3(.123,.169,.184),uClimate.z*.98):vAlb;
-      vec3 brass=green?mix(vec3(.243,.142,.051),vec3(.174,.118,.1),uClimate.z):vec3(.107,.059,.028);
-      paint*=vec3(.734,.897,.857)*(.627+.44*weld.r+.612*mottling.g)*bruise;
-      paint=mix(paint,green?vec3(.069,.181,.119):paint*1.4,lime*.51*(1.-uClimate.z));
-      albedo=mix(paint,brass,nick)*(1.12+.407*grit);
-      metal=mix(green?.564:.711,.84,nick);
-      rough=clamp(.271+.262*lime+.173*scrape-.194*nick,.176,.817);
-      wN=sn(mix(N,grain,.18+.352*nick)+(warp*(weld.r-.5)*.031+weft*grit*.097),N);
-      if(finish==75){rough=.79;metal=.0;albedo=vAlb*.529;wN=N;}
+      else if(finish==70||finish==71||finish==72){
+        bool field=finish==70,cabinet=finish==72;
+        float peen=clamp(.48*wn.r+.45*nh.a+.44*grit+.17*wn.g,0.,1.);
+        float stamps=smoothstep(.697,.889,peen);
+        metal=cabinet?.657:.932;
+        rough=clamp((field?.244:cabinet?.381:.176)+.179*(peen-.48),.13,.617);
+        wN=sn(mix(N,grain,cabinet?.231:field?.088:.057),N);
+        albedo=vAlb*(.874+.231*peen-.411*stamps);
+        hotDye=albedo*(cabinet?.227:field?.247:.364);
+      }
+      else if(finish>=73 && finish<=75){
+        // Pits in the baked enamel, chalky verdigris on the worn rim.
+        vec2 relief=vec2(vLocP.x+vLocP.z*.521+vLocP.y*.012,vLocP.y);
+        vec3 weld=textureLod(uNoiseTex,relief*vec2(1.34,.257),1.).rgb;
+        vec3 mottling=textureLod(uNoiseTex,relief*.458+vec2(.073,.152),.0).rgb;
+        float nick=smoothstep(.621,.779,.36*weld.b+.45*mottling.g+.254*wn.g+grit*.46);
+        float scrape=clamp(.36*wn.g+.39*wn.r+.29*weld.r+.48*grit,0.,1.);
+        float lime=smoothstep(.32,.861,.72*mottling.r+.16*weld.b+.267*scrape);
+        float bruise=1.-.26*smoothstep(.66,.84,wn.b+grit*.14);
+        bool green=finish==73;
+        vec3 paint=green?mix(vAlb,vec3(.123,.169,.184),uClimate.z*.98):vAlb;
+        vec3 brass=green?mix(vec3(.243,.142,.051),vec3(.174,.118,.1),uClimate.z):vec3(.107,.059,.028);
+        paint*=vec3(.734,.897,.857)*(.627+.44*weld.r+.612*mottling.g)*bruise;
+        paint=mix(paint,green?vec3(.069,.181,.119):paint*1.4,lime*.51*(1.-uClimate.z));
+        albedo=mix(paint,brass,nick)*(1.12+.407*grit);
+        metal=mix(green?.564:.711,.84,nick);
+        rough=clamp(.271+.262*lime+.173*scrape-.194*nick,.176,.817);
+        wN=sn(mix(N,grain,.18+.352*nick)+(warp*(weld.r-.5)*.031+weft*grit*.097),N);
+        if(finish==75){rough=.79;metal=.0;albedo=vAlb*.529;wN=N;}
+      }
     }
     if(vItem.y < -31.99 && finish==45){
       float amt=clamp(-vItem.y-32.,0.,1.);
@@ -5908,309 +5952,312 @@ void main() {
       albedo*=1.-.861*edge;
       rough=.921;
     }
-    if(finish==112){
-      // Quartersawn oak. Fibres curve around pin knots, with end checks,
-      // raised dark latewood and a grey abraded centre where boots pass.
-      vec2 g=vLocP.xz+vec2(.436,.043)*vLocP.y;
-      vec2 bare=vec2(g.x*6.77,g.y*.836);
-      vec3 knot=textureLod(uNoiseTex,bare*.219,.78).rgb;
-      float fieldK=smoothstep(.577,.88,.86*knot.g+.21*knot.b);
-      float line=bare.x+.121*knot.r+.538*fieldK*fieldK+.013*sin(g.y*13.+bare.x*7.179);
-      vec3 fibre=textureLod(uNoiseTex,vec2(line*.656,bare.y*.461),1.16).rgb;
-      float year=sin(41.236*line+6.761*fibre.g+11.17*knot.b);
-      float aa1=1.-smoothstep(.006,.033,max(length(dPx),length(dPy)));
-      float cuts=smoothstep(.34,.76,fibre.b*.66+fibre.r*.33+.22*year);
-      float rib=(.091*year-.223*cuts)*aa1;
-      float scuff=smoothstep(.41,.778,.633*knot.g+.321*knot.b+.219*grit);
-      albedo=mix(vAlb*vec3(.836,.722,.56),vec3(.297,.211,.142),scuff*.34)*
-         (.635+.582*fibre.g+.376*grit+rib+.282*(knot.r-.507))*(1.-.526*fieldK);
-      albedo+=vec3(.049,.047,.041)*scuff;
-      rough=clamp(.792-.284*scuff+.16*cuts+.149*grit,.374,.917);
-      metal=.014;
-      wN=sn(mix(N,grain,.348)+vAx*(.511*rib+.127*(fibre.g-.452)),N);
-    }
-    if(finish==76){
-      // The dark bars are solid, the orange behind them is the refractory
-      // lining. Its low frequency pressure wave travels along the header.
-      float horn=sin(4.18*uTime-1.86*vWorldPos.x+vWorldPos.z*.93);
-      float fire=smoothstep(.06,.92,.46*wn.g+.31*wn.r+.26*mic.a+.26*horn);
-      float draught=smoothstep(.31,.71,fire);
-      albedo=vec3(.059,.019,.012);metal=.16;rough=.631;
-      float flue=sin(vWorldPos.x*14.17+vWorldPos.z*17.8+wn.g*5.1)*.12+.882;
-      hotDye=(mix(vec3(.653,.032,.002),vec3(5.997,.728,.045),fire)+vec3(.563,.29,.039)*draught)*flue;
-      wN=N;
-    }
-    if(finish>=77 && finish<=79){
-      // Oxide below the boot line. Anisotropic grinding marks and
-      // chequer-plate relief catch the fire and the overhead sky separately.
-      vec3 gritCast=textureLod(uNoiseTex,vWorldPos.xz*vec2(1.47,3.89)+vWorldPos.y*.236,1.).rgb;
-      float roughCast=.289*wn.b+.285*gritCast.b+.344*nh.a+.261*grit+.166*wn.r;
-      float polished=smoothstep(.019,.56,roughCast)*(1.-.78*smoothstep(.69,.861,roughCast));
-      float low=smoothstep(.337,.721,roughCast+.11*grit);
-      float rust=smoothstep(.621,.866,roughCast+.117*(wn.g-.5));
-      albedo=mix(vAlb,vec3(.193,.051,.016),rust*.861)*(.56+.32*gritCast.g+.354*low+.25*grit);
-      metal=mix(.693,.27,rust);
-      rough=clamp(.713-.26*polished+.164*rust+grit*.239,.269,.851);
-      wN=sn(mix(N,grain,.397+.271*rust)+warp*.047*(gritCast.y-.5),N);
-      if(finish==78&&N.y>.65){
-        vec2 p=vLocP.xz;
-        float pixel=max(length(dPx),length(dPy));
-        vec2 r=p*vec2(6.,8.);
-        float s=sign(fract(floor(r.x)*.5+floor(r.y)*.5)-.22);
-        vec2 q=fract(r)-.5;
-        vec2 d=vec2(q.x+s*q.y,q.y-s*q.x);
-        float ridge=dot(d*d,vec2(16.,3.16));
-        float lip=1.-smoothstep(.032,1.47,ridge);
-        float fade=1.-smoothstep(.008,.041,pixel);
-        albedo*=1.+.397*lip*fade;
-        wN=sn(wN+vec3(.81*d.x,0.,s*d.x)*lip*fade*1.451,N);
-        rough-=.147*lip*fade;
+    if (finish == 112 || (finish >= 76 && finish <= 86)) {
+      if(finish==112){
+        // Quartersawn oak. Fibres curve around pin knots, with end checks,
+        // raised dark latewood and a grey abraded centre where boots pass.
+        vec2 g=vLocP.xz+vec2(.436,.043)*vLocP.y;
+        vec2 bare=vec2(g.x*6.77,g.y*.836);
+        vec3 knot=textureLod(uNoiseTex,bare*.219,.78).rgb;
+        float fieldK=smoothstep(.577,.88,.86*knot.g+.21*knot.b);
+        float line=bare.x+.121*knot.r+.538*fieldK*fieldK+.013*sin(g.y*13.+bare.x*7.179);
+        vec3 fibre=textureLod(uNoiseTex,vec2(line*.656,bare.y*.461),1.16).rgb;
+        float year=sin(41.236*line+6.761*fibre.g+11.17*knot.b);
+        float aa1=1.-smoothstep(.006,.033,max(length(dPx),length(dPy)));
+        float cuts=smoothstep(.34,.76,fibre.b*.66+fibre.r*.33+.22*year);
+        float rib=(.091*year-.223*cuts)*aa1;
+        float scuff=smoothstep(.41,.778,.633*knot.g+.321*knot.b+.219*grit);
+        albedo=mix(vAlb*vec3(.836,.722,.56),vec3(.297,.211,.142),scuff*.34)*
+           (.635+.582*fibre.g+.376*grit+rib+.282*(knot.r-.507))*(1.-.526*fieldK);
+        albedo+=vec3(.049,.047,.041)*scuff;
+        rough=clamp(.792-.284*scuff+.16*cuts+.149*grit,.374,.917);
+        metal=.014;
+        wN=sn(mix(N,grain,.348)+vAx*(.511*rib+.127*(fibre.g-.452)),N);
       }
-    }
-    if(finish>=80 && finish<=83){
-      float pore=clamp(.116*grit+.42*wn.b+.34*wn.r+.23*mic.g,0.,1.);
-      float wax=smoothstep(.382,.751,pore);
-      bool stipe=finish==80;
-      float h=dot(N,vec3(0.,1.,0.));
-      float beam=stipe?.033:finish==81?.293+.32*(1.-abs(h)):finish==82?.996:1.39;
-      rough=stipe?.435:.198+.16*pore;
-      metal=0.;albedo=vAlb*(stipe?.536:.246)*(.625+.378*wax);
-      wN=sn(N+(wN-N)*.153,N);
-      sssAmt=(stipe?.537:.737)*uSssEnabled;
-      hotDye=vAlb*beam*(.846+.157*wax);
-    }
-    if(finish==85||finish==86){
-      float y=vUV.y,u=vUV.x*6.283185;
-      float stria=sin(513.*y+.38*sin(7.*u))*clamp(1.-104.*fwidth(y),0.,1.);
-      if(finish==85){
-        // Cobalt slip and double wave painted under a crackled glaze.
-        float w=clamp(fwidth(y),.002,.021);
-        float border=abs(y-.586);
-        float lining=1.-smoothstep(.118-w,.119+w,border);
-        float slip=1.-smoothstep(.089-w,.091+w,border);
-        float mark=abs(y-.586-.039*sin(9.*u));
-        float accent=1.-smoothstep(.009,.011+w,mark);
-        accent=max(accent,1.-smoothstep(.009,.012+w,abs(border-.106)));
-        float tag=length(vec2(.191*(fract(u*2.864789)-.5),y-.586+.028*sin(9.*u)));
-        accent=max(accent,1.-smoothstep(.007,.013+w,tag));
-        accent=max(accent,1.-smoothstep(.005,.007+w,min(abs(y-.829),abs(y-.22))));
-        vec3 terra=mix(vAlb*.74,vAlb*1.095,smoothstep(.04,.43,y));
-        terra=mix(terra,vec3(.118,.029,.009),1.-smoothstep(.012,.017,abs(y-.164)));
-        vec3 glaze=mix(vec3(.182,.052,.01),vec3(.013,.089,.122),slip);
-        albedo=mix(mix(terra,glaze,lining),vec3(.95,.613,.255),accent);
-        float flake=smoothstep(.779,.881,wn.g*.711+.279*nh.a+.17*grit);
-        albedo=mix(albedo,vec3(.645,.239,.062),flake);
-        albedo*=.841+.25*wear+.063*grit+.033*stria;
-        rough=mix(.428,.233,lining)+.113*grit+.315*flake;
-        wN=sn(N+T*grit*.047+B*(.028*stria+.087*(wear-.5)),N);
-      }else{
-        albedo=vAlb*(.8+.325*wear+.204*grit);
-        rough=.674+.166*grit;wN=sn(mix(N,grain,.204),N);
+      else if(finish==76){
+        // The dark bars are solid, the orange behind them is the refractory
+        // lining. Its low frequency pressure wave travels along the header.
+        float horn=sin(4.18*uTime-1.86*vWorldPos.x+vWorldPos.z*.93);
+        float fire=smoothstep(.06,.92,.46*wn.g+.31*wn.r+.26*mic.a+.26*horn);
+        float draught=smoothstep(.31,.71,fire);
+        albedo=vec3(.059,.019,.012);metal=.16;rough=.631;
+        float flue=sin(vWorldPos.x*14.17+vWorldPos.z*17.8+wn.g*5.1)*.12+.882;
+        hotDye=(mix(vec3(.653,.032,.002),vec3(5.997,.728,.045),fire)+vec3(.563,.29,.039)*draught)*flue;
+        wN=N;
       }
-      metal=.012;
-    }
-#ifdef SCULPT
-    // Anchored hide and wet eyes. vUV is authored by the same procedural
-    // surfaces as the mesh; markings stay attached through turns and impacts.
-    if(finish==87 || finish==89 || finish==90 || finish==93){
-      wN=N;ao=1.;metal=0.;
-      bool wetIris=finish==87||finish==90;
-      albedo=vAlb*(finish==93?.628:1.);
-      rough=finish==93?.29:finish==89?.211:.138;
-      if(wetIris){
-        vec2 p=vUV*.36363636-.5;
-        float ray=atan(p.y,p.x+1.e-6),d=length(p);
-        float r=sin(ray*53.+sin(ray*13.)+d*3.3);
-        float fringe=smoothstep(.229,.349,d)*(1.-smoothstep(.39,.47,d));
-        albedo*=1.+r*fringe*.176;
-        hotDye+=albedo*(finish==90?1.47:.205);
-      }
-      // A reflected sky slit moves independently of the baked catchlights.
-      vec3 gaze=reflect(-V,N);
-      float pane=smoothstep(.889,.989,dot(gaze,vec3(-.29,.566,.772)));
-      float sheen=smoothstep(.36,.811,gaze.y)*(1.-smoothstep(.7,.978,gaze.y));
-      hotDye+=mix(vec3(.63,.84,1.),vec3(1.,.591,.239),uClimate.z)*
-        (.026*sheen+pane*pane*.184)*(wetIris?1.:.278);
-    }
-    if(finish==44 || finish==91){
-      bool oldHide=finish==91;
-      float pitch=oldHide?4.72:14.27;
-      float span=max(length(pr.dx),length(pr.dy))*pitch;
-      float resolved=1.-smoothstep(.167,.706,span);
-      // Staggered, swollen individual scales with soft gutters. Two
-      // neighbouring hex grids suffice; no cellular search loop per pixel.
-      vec2 p=vUV*vec2(.84,1.)*pitch;
-      vec4 a=textureGrad(uNoiseTex,vUV*.603,pr.dx*.603,pr.dy*.603);
-      p+=(a.gb-.46)*.416+(wn.gb-.49)*.19;
-      vec2 size=vec2(1.,1.7320508);
-      vec2 L=(fract(p/size)-.5)*size, R=(fract(p/size+.5)-.5)*size;
-      vec2 h=dot(L,L)<dot(R,R)?L:R;
-      float distanceToRim=max(abs(h.x),dot(abs(h),vec2(.5,.866025)));
-      float bed=(.375+.246*a.r)-distanceToRim;
-      float margin=smoothstep(-.047,.076,bed),lip=1.-smoothstep(.0,.086,abs(bed-.091));
-      float facet=resolved*(.585+.31*lip+1.43*(1.-margin));
-      vec3 pore=(warp*(a.r-.49)+weft*(a.b-.48));
-      wN=sn(N+facet*.335*(warp*h.x+weft*h.y)+pore*.176,N);
-      rough=clamp((oldHide?.534:.411)+.143*grit+.153*resolved*(1.-margin)+.094*(.65-a.r),.29,.77);
-      albedo=vAlb*(.799+.349*a.r+.158*grit+.17*(a.g-.5))*(1.-resolved*(.261*(1.-margin)-.083*lip));
-      sssAmt=(oldHide?.31:.453)*uSssEnabled;sssTint=mix(vec3(.87,.357,.098),dye,.472);
-      ao=.909+.09*a.g;
-    }
-    if(finish==49){
-      vec4 spot=textureGrad(uNoiseTex,vUV*.913,pr.dx*.913,pr.dy*.913);
-      vec2 p=vUV/vec2(1.87,1.98)-.5;
-      float edge=length(p*vec2(.87,1.));
-      float ridges=cos(115.*edge+spot.r*4.)*(1.-smoothstep(.009,.05,max(length(pr.dx),length(pr.dy))));
-      albedo=vAlb*(.786+.432*spot.g+.146*grit+.086*ridges);
-      rough=.297+.143*spot.r+.103*grit;
-      wN=sn(N+warp*.226*(spot.b-.5)+weft*(.078*ridges+.19*(spot.g-.47)),N);
-    }
-    if(finish==50 || finish==88){
-      vec4 a=textureGrad(uNoiseTex,vUV*1.035,pr.dx*1.035,pr.dy*1.035);
-      vec4 b=textureGrad(uNoiseTex,vUV*3.13,pr.dx*3.13,pr.dy*3.13);
-      float grain1=.43*(a.r-.48)+.26*(b.g-.45)+.31*grit;
-      float curls=(1.-smoothstep(.003,.022,max(length(pr.dx),length(pr.dy))))*sin(vUV.x*133.+3.*a.r+b.b+.28*vUV.y);
-      float pit=smoothstep(.763,.851,mix(a.b,b.r,.324)+.109*grit);
-      wN=sn(N+warp*(.13*grain1+.03*curls)+weft*((b.b-.514)*.135+.105*pit),N);
-      albedo=vAlb*clamp(1.+grain1*.661+.03*curls-.21*pit,.571,1.31);
-      rough=.414+.11*a.b+.181*grain1+.14*pit;
-      sssAmt=(finish==50?.542:.314)*uSssEnabled;
-      nap=.051;
-    }
-    if(finish==48){
-      float grain1=sin(vUV.y*123.+wn.r*2.);
-      rough=.356+.089*grit;
-      albedo=vAlb*(.868+.266*wear+.106*grit+.034*grain1);
-      wN=sn(N+weft*(.108*grit+.027*grain1)+warp*(wear-.57)*.063,N);
-    }
-    if(finish==92){
-      float pocks=smoothstep(.561,.842,.37*wear+.69*wn.g+.413*grit);
-      float fleck=smoothstep(.671,.84,wn.b+.514*grit);
-      albedo=mix(vAlb,vec3(.234,.06,.012),pocks*.69)*(.663+.57*wear+.426*grit)+fleck*.051;
-      rough=.351+.218*pocks+.236*grit;
-      wN=sn(mix(N,grain,.11)+.34*(warp*grit+weft*(wn.r-.5)),N);
-      metal=.879-.328*pocks;
-    }
-    if(finish==94||finish==95){
-      bool crust=finish==95;
-      vec2 p=vUV*.272+vec2(0.,-.223*uTime);
-      vec4 a=textureGrad(uNoiseTex,p,pr.dx*.271,pr.dy*.271);
-      vec4 b=textureGrad(uNoiseTex,vUV*.786+a.gr*.147+vec2(0.,-.39*uTime),pr.dx*.786,pr.dy*.786);
-      float t=clamp(.644*a.g+.719*b.b+.11*grit-.155,.0,1.);
-      float heat=crust?pow(smoothstep(.166,.651,vAlb.r+.061*grit),1.5):.626+.764*t;
-      wN=sn(mix(N,grain,crust?.503:.114),N);
-      metal=crust?.39:.08;
-      albedo=vAlb*(crust?.442+grit*.34:.146);
-      rough=crust?.712:.29;
-      hotDye=vec3(3.054,.027+vAlb.g*2.07+.741*t*t*t,.0015+t*t*t*.088)*heat;
-    }
-
-
-    // Keratin, pebble hide, cornea and deep oral tissue. All distances
-    // use metric local UV or a corneal projection; there is no crawling
-    // noise in the stills or on the advancing/retracting mandible.
-    if(finish==113||finish==114||finish==121){
-      bool fine=finish==114, slab=finish==121;
-      vec2 sz=fine?vec2(10.8,12.97):slab?vec2(7.3,9.24):vec2(4.63,6.27);
-      vec4 nl=textureGrad(uNoiseTex,vUV*.467,pr.dx*.467,pr.dy*.467);
-      vec4 sc=textureGrad(uNoiseTex,vUV*2.34,pr.dx*2.34,pr.dy*2.34);
-      vec2 P=vUV*sz+(nl.rb-.43)*.78+(sc.gb-.49)*.24;
-      float span=max(length(pr.dx),length(pr.dy))*sz.y;
-      float show=1.-smoothstep(.19,.711,span);
-      vec2 base=floor(P), off=fract(P), local=vec2(0.);
-      float d1=4.,d2=4.,sh=0.;
-      if(show>.006){
-        // Voronoi with jittered rows. Resolve into colour and a slope, not
-        // just an outline, to break up the grazing specular lobe.
-        for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
-          vec2 cell=vec2(float(i),float(j)),ix=cell+base;
-          vec3 u=fract(vec3(ix.xyx)*vec3(.1031,.1030,.0973));
-          u+=dot(u,u.yzx+33.33);
-          vec2 jitter=fract((u.xx+u.yz)*u.zy);
-          vec2 D=off-(cell+mix(vec2(.159),vec2(.842),jitter));
-          float ds=dot(D,D);
-          if(ds<d1){d2=d1;d1=ds;sh=jitter.x;local=D;}
-          else d2=min(d2,ds);
+      else if(finish>=77 && finish<=79){
+        // Oxide below the boot line. Anisotropic grinding marks and
+        // chequer-plate relief catch the fire and the overhead sky separately.
+        vec3 gritCast=textureLod(uNoiseTex,vWorldPos.xz*vec2(1.47,3.89)+vWorldPos.y*.236,1.).rgb;
+        float roughCast=.289*wn.b+.285*gritCast.b+.344*nh.a+.261*grit+.166*wn.r;
+        float polished=smoothstep(.019,.56,roughCast)*(1.-.78*smoothstep(.69,.861,roughCast));
+        float low=smoothstep(.337,.721,roughCast+.11*grit);
+        float rust=smoothstep(.621,.866,roughCast+.117*(wn.g-.5));
+        albedo=mix(vAlb,vec3(.193,.051,.016),rust*.861)*(.56+.32*gritCast.g+.354*low+.25*grit);
+        metal=mix(.693,.27,rust);
+        rough=clamp(.713-.26*polished+.164*rust+grit*.239,.269,.851);
+        wN=sn(mix(N,grain,.397+.271*rust)+warp*.047*(gritCast.y-.5),N);
+        if(finish==78&&N.y>.65){
+          vec2 p=vLocP.xz;
+          float pixel=max(length(dPx),length(dPy));
+          vec2 r=p*vec2(6.,8.);
+          float s=sign(fract(floor(r.x)*.5+floor(r.y)*.5)-.22);
+          vec2 q=fract(r)-.5;
+          vec2 d=vec2(q.x+s*q.y,q.y-s*q.x);
+          float ridge=dot(d*d,vec2(16.,3.16));
+          float lip=1.-smoothstep(.032,1.47,ridge);
+          float fade=1.-smoothstep(.008,.041,pixel);
+          albedo*=1.+.397*lip*fade;
+          wN=sn(wN+vec3(.81*d.x,0.,s*d.x)*lip*fade*1.451,N);
+          rough-=.147*lip*fade;
         }
       }
-      float df=d2-d1;
-      float g=show*(1.-smoothstep(.009,.119+span*.19,df));
-      float hf=show*(1.-smoothstep(.0,.096,abs(df-.142)));
-      float pepper=smoothstep(.617,.866,sc.b*.58+nl.b*.38+.43*grit);
-      float grime=smoothstep(.191,.77,nl.r*.476+nl.g*.524);
-      vec2 d=local*((.246+.887*g+.194*hf)*show)+.316*(sc.gr-.49)+.144*(wn.gr-.47);
-      wN=sn(N*(1.-.143*g)+(warp*d.x+weft*d.y)*(slab?.55:fine?.616:.864)+.137*(grain-N),N);
-      ao=.913-.234*g;
-      float k=(fine?.772:slab?.754:.697)+.396*grime+.207*grit+.138*(sh-.5)*show;
-      k*=1.-g*(slab?.173:.288)+hf*.122-.407*pepper;
-      albedo=vAlb*clamp(k,.281,1.349);
-      rough=clamp((fine?.484:slab?.372:.433)+.131*(grime-.39)+.184*grit-.089*hf+.142*g,.233,.735);
-      sssAmt=(fine?.348:slab?.119:.257)*uSssEnabled;
-      sssTint=mix(vec3(.826,.331,.138),dye,.438);
+      else if(finish>=80 && finish<=83){
+        float pore=clamp(.116*grit+.42*wn.b+.34*wn.r+.23*mic.g,0.,1.);
+        float wax=smoothstep(.382,.751,pore);
+        bool stipe=finish==80;
+        float h=dot(N,vec3(0.,1.,0.));
+        float beam=stipe?.033:finish==81?.293+.32*(1.-abs(h)):finish==82?.996:1.39;
+        rough=stipe?.435:.198+.16*pore;
+        metal=0.;albedo=vAlb*(stipe?.536:.246)*(.625+.378*wax);
+        wN=sn(N+(wN-N)*.153,N);
+        sssAmt=(stipe?.537:.737)*uSssEnabled;
+        hotDye=vAlb*beam*(.846+.157*wax);
+      }
+      else if(finish==85||finish==86){
+        float y=vUV.y,u=vUV.x*6.283185;
+        float stria=sin(513.*y+.38*sin(7.*u))*clamp(1.-104.*fwidth(y),0.,1.);
+        if(finish==85){
+          // Cobalt slip and double wave painted under a crackled glaze.
+          float w=clamp(fwidth(y),.002,.021);
+          float border=abs(y-.586);
+          float lining=1.-smoothstep(.118-w,.119+w,border);
+          float slip=1.-smoothstep(.089-w,.091+w,border);
+          float mark=abs(y-.586-.039*sin(9.*u));
+          float accent=1.-smoothstep(.009,.011+w,mark);
+          accent=max(accent,1.-smoothstep(.009,.012+w,abs(border-.106)));
+          float tag=length(vec2(.191*(fract(u*2.864789)-.5),y-.586+.028*sin(9.*u)));
+          accent=max(accent,1.-smoothstep(.007,.013+w,tag));
+          accent=max(accent,1.-smoothstep(.005,.007+w,min(abs(y-.829),abs(y-.22))));
+          vec3 terra=mix(vAlb*.74,vAlb*1.095,smoothstep(.04,.43,y));
+          terra=mix(terra,vec3(.118,.029,.009),1.-smoothstep(.012,.017,abs(y-.164)));
+          vec3 glaze=mix(vec3(.182,.052,.01),vec3(.013,.089,.122),slip);
+          albedo=mix(mix(terra,glaze,lining),vec3(.95,.613,.255),accent);
+          float flake=smoothstep(.779,.881,wn.g*.711+.279*nh.a+.17*grit);
+          albedo=mix(albedo,vec3(.645,.239,.062),flake);
+          albedo*=.841+.25*wear+.063*grit+.033*stria;
+          rough=mix(.428,.233,lining)+.113*grit+.315*flake;
+          wN=sn(N+T*grit*.047+B*(.028*stria+.087*(wear-.5)),N);
+        }else{
+          albedo=vAlb*(.8+.325*wear+.204*grit);
+          rough=.674+.166*grit;wN=sn(mix(N,grain,.204),N);
+        }
+        metal=.012;
+      }
     }
-    if(finish==115||finish==123||finish==124){
-      bool cut=finish==123,spall=finish==124;
-      float f=max(length(pr.dx),length(pr.dy));
-      float show=1.-smoothstep(.005,.026,f);
-      vec2 coord=vUV*vec2(2.63,.291);
-      vec4 n1=textureGrad(uNoiseTex,coord,pr.dx*vec2(2.63,.291),pr.dy*vec2(2.63,.291));
-      float gran=cos(vUV.x*146.+n1.r*9.74+vUV.y*.7)*show;
-      float line=smoothstep(.712,.849,n1.b+.241*grit);
-      float band=cos(vUV.y*76.+wn.r*3.741);
-      albedo=vAlb*(.867+.246*wear+.226*grit+.061*gran+.021*band-.276*line);
-      wN=sn(N+(.056*gran+.104*(n1.r-.56)+.027*band)*warp+(.068*(n1.g-.517)+.064*grit)*weft,N);
-      rough=clamp((spall?.418:cut?.489:.295)+.144*(n1.g-.45)+.153*grit+.092*line,.157,.672);
-      sssAmt=(cut?.436:spall?.03:.225)*uSssEnabled;
-      sssTint=cut?vec3(.941,.32,.14):vec3(.727,.418,.231);
-      if(spall){metal=.394;wN=sn(mix(wN,grain,.38),N);}
+#ifdef SCULPT
+    if ((finish >= 87 && finish <= 95) || finish == 44 || (finish >= 48 && finish <= 50)) {
+      // Anchored hide and wet eyes. vUV is authored by the same procedural
+      // surfaces as the mesh; markings stay attached through turns and impacts.
+      if(finish==87 || finish==89 || finish==90 || finish==93){
+        wN=N;ao=1.;metal=0.;
+        bool wetIris=finish==87||finish==90;
+        albedo=vAlb*(finish==93?.628:1.);
+        rough=finish==93?.29:finish==89?.211:.138;
+        if(wetIris){
+          vec2 p=vUV*.36363636-.5;
+          float ray=atan(p.y,p.x+1.e-6),d=length(p);
+          float r=sin(ray*53.+sin(ray*13.)+d*3.3);
+          float fringe=smoothstep(.229,.349,d)*(1.-smoothstep(.39,.47,d));
+          albedo*=1.+r*fringe*.176;
+          hotDye+=albedo*(finish==90?1.47:.205);
+        }
+        // A reflected sky slit moves independently of the baked catchlights.
+        vec3 gaze=reflect(-V,N);
+        float pane=smoothstep(.889,.989,dot(gaze,vec3(-.29,.566,.772)));
+        float sheen=smoothstep(.36,.811,gaze.y)*(1.-smoothstep(.7,.978,gaze.y));
+        hotDye+=mix(vec3(.63,.84,1.),vec3(1.,.591,.239),uClimate.z)*
+          (.026*sheen+pane*pane*.184)*(wetIris?1.:.278);
+      }
+      else if(finish==44 || finish==91){
+        bool oldHide=finish==91;
+        float pitch=oldHide?4.72:14.27;
+        float span=max(length(pr.dx),length(pr.dy))*pitch;
+        float resolved=1.-smoothstep(.167,.706,span);
+        // Staggered, swollen individual scales with soft gutters. Two
+        // neighbouring hex grids suffice; no cellular search loop per pixel.
+        vec2 p=vUV*vec2(.84,1.)*pitch;
+        vec4 a=textureGrad(uNoiseTex,vUV*.603,pr.dx*.603,pr.dy*.603);
+        p+=(a.gb-.46)*.416+(wn.gb-.49)*.19;
+        vec2 size=vec2(1.,1.7320508);
+        vec2 L=(fract(p/size)-.5)*size, R=(fract(p/size+.5)-.5)*size;
+        vec2 h=dot(L,L)<dot(R,R)?L:R;
+        float distanceToRim=max(abs(h.x),dot(abs(h),vec2(.5,.866025)));
+        float bed=(.375+.246*a.r)-distanceToRim;
+        float margin=smoothstep(-.047,.076,bed),lip=1.-smoothstep(.0,.086,abs(bed-.091));
+        float facet=resolved*(.585+.31*lip+1.43*(1.-margin));
+        vec3 pore=(warp*(a.r-.49)+weft*(a.b-.48));
+        wN=sn(N+facet*.335*(warp*h.x+weft*h.y)+pore*.176,N);
+        rough=clamp((oldHide?.534:.411)+.143*grit+.153*resolved*(1.-margin)+.094*(.65-a.r),.29,.77);
+        albedo=vAlb*(.799+.349*a.r+.158*grit+.17*(a.g-.5))*(1.-resolved*(.261*(1.-margin)-.083*lip));
+        sssAmt=(oldHide?.31:.453)*uSssEnabled;sssTint=mix(vec3(.87,.357,.098),dye,.472);
+        ao=.909+.09*a.g;
+      }
+      else if(finish==49){
+        vec4 spot=textureGrad(uNoiseTex,vUV*.913,pr.dx*.913,pr.dy*.913);
+        vec2 p=vUV/vec2(1.87,1.98)-.5;
+        float edge=length(p*vec2(.87,1.));
+        float ridges=cos(115.*edge+spot.r*4.)*(1.-smoothstep(.009,.05,max(length(pr.dx),length(pr.dy))));
+        albedo=vAlb*(.786+.432*spot.g+.146*grit+.086*ridges);
+        rough=.297+.143*spot.r+.103*grit;
+        wN=sn(N+warp*.226*(spot.b-.5)+weft*(.078*ridges+.19*(spot.g-.47)),N);
+      }
+      else if(finish==50 || finish==88){
+        vec4 a=textureGrad(uNoiseTex,vUV*1.035,pr.dx*1.035,pr.dy*1.035);
+        vec4 b=textureGrad(uNoiseTex,vUV*3.13,pr.dx*3.13,pr.dy*3.13);
+        float grain1=.43*(a.r-.48)+.26*(b.g-.45)+.31*grit;
+        float curls=(1.-smoothstep(.003,.022,max(length(pr.dx),length(pr.dy))))*sin(vUV.x*133.+3.*a.r+b.b+.28*vUV.y);
+        float pit=smoothstep(.763,.851,mix(a.b,b.r,.324)+.109*grit);
+        wN=sn(N+warp*(.13*grain1+.03*curls)+weft*((b.b-.514)*.135+.105*pit),N);
+        albedo=vAlb*clamp(1.+grain1*.661+.03*curls-.21*pit,.571,1.31);
+        rough=.414+.11*a.b+.181*grain1+.14*pit;
+        sssAmt=(finish==50?.542:.314)*uSssEnabled;
+        nap=.051;
+      }
+      else if(finish==48){
+        float grain1=sin(vUV.y*123.+wn.r*2.);
+        rough=.356+.089*grit;
+        albedo=vAlb*(.868+.266*wear+.106*grit+.034*grain1);
+        wN=sn(N+weft*(.108*grit+.027*grain1)+warp*(wear-.57)*.063,N);
+      }
+      else if(finish==92){
+        float pocks=smoothstep(.561,.842,.37*wear+.69*wn.g+.413*grit);
+        float fleck=smoothstep(.671,.84,wn.b+.514*grit);
+        albedo=mix(vAlb,vec3(.234,.06,.012),pocks*.69)*(.663+.57*wear+.426*grit)+fleck*.051;
+        rough=.351+.218*pocks+.236*grit;
+        wN=sn(mix(N,grain,.11)+.34*(warp*grit+weft*(wn.r-.5)),N);
+        metal=.879-.328*pocks;
+      }
+      else if(finish==94||finish==95){
+        bool crust=finish==95;
+        vec2 p=vUV*.272+vec2(0.,-.223*uTime);
+        vec4 a=textureGrad(uNoiseTex,p,pr.dx*.271,pr.dy*.271);
+        vec4 b=textureGrad(uNoiseTex,vUV*.786+a.gr*.147+vec2(0.,-.39*uTime),pr.dx*.786,pr.dy*.786);
+        float t=clamp(.644*a.g+.719*b.b+.11*grit-.155,.0,1.);
+        float heat=crust?pow(smoothstep(.166,.651,vAlb.r+.061*grit),1.5):.626+.764*t;
+        wN=sn(mix(N,grain,crust?.503:.114),N);
+        metal=crust?.39:.08;
+        albedo=vAlb*(crust?.442+grit*.34:.146);
+        rough=crust?.712:.29;
+        hotDye=vec3(3.054,.027+vAlb.g*2.07+.741*t*t*t,.0015+t*t*t*.088)*heat;
+      }
     }
-    if(finish==116||finish==117||finish==119){
-      float stringy=finish==117?1.:0.;
-      vec3 r=reflect(-V,N);
-      float gl=pow(max(.0,dot(r,normalize(vec3(-.463,.379,.85)))),14.);
-      wN=sn(mix(N,grain,.077)+warp*grit*.129,N);
-      rough=clamp(.259-.117*stringy+.153*grit,.103,.374);
-      albedo=vAlb*(.71-.272*stringy+.25*grit+.16*wear);
-      sssAmt=.533*uSssEnabled;sssTint=vec3(1.,.079,.022);
-      hotDye=vec3(.8,.752,.601)*(.137+.163*stringy)*gl;
-      if(finish==119)hotDye+=vec3(1.147,.214,.044)*vAlb.r;
+    if (finish >= 113 && finish <= 124) {
+      // Keratin, pebble hide, cornea and deep oral tissue. All distances
+      // use metric local UV or a corneal projection; there is no crawling
+      // noise in the stills or on the advancing/retracting mandible.
+      if(finish==113||finish==114||finish==121){
+        bool fine=finish==114, slab=finish==121;
+        vec2 sz=fine?vec2(10.8,12.97):slab?vec2(7.3,9.24):vec2(4.63,6.27);
+        vec4 nl=textureGrad(uNoiseTex,vUV*.467,pr.dx*.467,pr.dy*.467);
+        vec4 sc=textureGrad(uNoiseTex,vUV*2.34,pr.dx*2.34,pr.dy*2.34);
+        vec2 P=vUV*sz+(nl.rb-.43)*.78+(sc.gb-.49)*.24;
+        float span=max(length(pr.dx),length(pr.dy))*sz.y;
+        float show=1.-smoothstep(.19,.711,span);
+        vec2 base=floor(P), off=fract(P), local=vec2(0.);
+        float d1=4.,d2=4.,sh=0.;
+        if(show>.006){
+          // Voronoi with jittered rows. Resolve into colour and a slope, not
+          // just an outline, to break up the grazing specular lobe.
+          for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+            vec2 cell=vec2(float(i),float(j)),ix=cell+base;
+            vec3 u=fract(vec3(ix.xyx)*vec3(.1031,.1030,.0973));
+            u+=dot(u,u.yzx+33.33);
+            vec2 jitter=fract((u.xx+u.yz)*u.zy);
+            vec2 D=off-(cell+mix(vec2(.159),vec2(.842),jitter));
+            float ds=dot(D,D);
+            if(ds<d1){d2=d1;d1=ds;sh=jitter.x;local=D;}
+            else d2=min(d2,ds);
+          }
+        }
+        float df=d2-d1;
+        float g=show*(1.-smoothstep(.009,.119+span*.19,df));
+        float hf=show*(1.-smoothstep(.0,.096,abs(df-.142)));
+        float pepper=smoothstep(.617,.866,sc.b*.58+nl.b*.38+.43*grit);
+        float grime=smoothstep(.191,.77,nl.r*.476+nl.g*.524);
+        vec2 d=local*((.246+.887*g+.194*hf)*show)+.316*(sc.gr-.49)+.144*(wn.gr-.47);
+        wN=sn(N*(1.-.143*g)+(warp*d.x+weft*d.y)*(slab?.55:fine?.616:.864)+.137*(grain-N),N);
+        ao=.913-.234*g;
+        float k=(fine?.772:slab?.754:.697)+.396*grime+.207*grit+.138*(sh-.5)*show;
+        k*=1.-g*(slab?.173:.288)+hf*.122-.407*pepper;
+        albedo=vAlb*clamp(k,.281,1.349);
+        rough=clamp((fine?.484:slab?.372:.433)+.131*(grime-.39)+.184*grit-.089*hf+.142*g,.233,.735);
+        sssAmt=(fine?.348:slab?.119:.257)*uSssEnabled;
+        sssTint=mix(vec3(.826,.331,.138),dye,.438);
+      }
+      else if(finish==115||finish==123||finish==124){
+        bool cut=finish==123,spall=finish==124;
+        float f=max(length(pr.dx),length(pr.dy));
+        float show=1.-smoothstep(.005,.026,f);
+        vec2 coord=vUV*vec2(2.63,.291);
+        vec4 n1=textureGrad(uNoiseTex,coord,pr.dx*vec2(2.63,.291),pr.dy*vec2(2.63,.291));
+        float gran=cos(vUV.x*146.+n1.r*9.74+vUV.y*.7)*show;
+        float line=smoothstep(.712,.849,n1.b+.241*grit);
+        float band=cos(vUV.y*76.+wn.r*3.741);
+        albedo=vAlb*(.867+.246*wear+.226*grit+.061*gran+.021*band-.276*line);
+        wN=sn(N+(.056*gran+.104*(n1.r-.56)+.027*band)*warp+(.068*(n1.g-.517)+.064*grit)*weft,N);
+        rough=clamp((spall?.418:cut?.489:.295)+.144*(n1.g-.45)+.153*grit+.092*line,.157,.672);
+        sssAmt=(cut?.436:spall?.03:.225)*uSssEnabled;
+        sssTint=cut?vec3(.941,.32,.14):vec3(.727,.418,.231);
+        if(spall){metal=.394;wN=sn(mix(wN,grain,.38),N);}
+      }
+      else if(finish==116||finish==117||finish==119){
+        float stringy=finish==117?1.:0.;
+        vec3 r=reflect(-V,N);
+        float gl=pow(max(.0,dot(r,normalize(vec3(-.463,.379,.85)))),14.);
+        wN=sn(mix(N,grain,.077)+warp*grit*.129,N);
+        rough=clamp(.259-.117*stringy+.153*grit,.103,.374);
+        albedo=vAlb*(.71-.272*stringy+.25*grit+.16*wear);
+        sssAmt=.533*uSssEnabled;sssTint=vec3(1.,.079,.022);
+        hotDye=vec3(.8,.752,.601)*(.137+.163*stringy)*gl;
+        if(finish==119)hotDye+=vec3(1.147,.214,.044)*vAlb.r;
+      }
+      if(finish==116){rough=max(.319,rough);ao=.61;}
+      if(finish==118){
+        vec2 p=vUV*.3636364;
+        float d=length(p),r=atan(p.y,p.x+.0001);
+        float grain1=.58+.204*cos(53.*r+d*9.+cos(17.*r)*2.1)+.14*sin(31.*r+d*8.)+.072*sin(97.*r+cos(r*6.));
+        float band=smoothstep(.16,.387,d)*(1.-smoothstep(.537,.651,d));
+        float cut=length(p*vec2(6.995,1.974));
+        float slit=1.-smoothstep(.942,1.027,cut+.079*cos(p.y*21.43));
+        float inner=1.-smoothstep(.00,.31,abs(cut-1.14));
+        float edge=1.-smoothstep(.01,.077,abs(d-.646));
+        vec3 resin=mix(vec3(.077,.006,.001),vec3(.96,.226,.009),clamp(grain1*1.13*band+.117,0.,1.));
+        resin=mix(resin,vec3(1.,.668,.128),.591*inner+.089*band);
+        float ray=clamp(1.-smoothstep(.502,.913,d)-.164*p.y,.0,1.);
+        vec3 c=mix(vec3(.107,.048,.018),resin,ray)*(1.-.83*edge);
+        vec3 reflection=reflect(-V,N);
+        float area=max(.0,dot(reflection,normalize(vec3(-.51,.572,.621))));
+        float side=max(.0,dot(reflection,normalize(vec3(.52,-.693,.328))));
+        vec2 offset=p-vec2(-.167,.141);
+        float star=1.-smoothstep(.025,.092,length(offset*vec2(.906,1.13)));
+        star+=.454*(1.-smoothstep(.008,.034,length(p-vec2(-.293,.067))));
+        albedo=mix(c*.16,vec3(.001,.001,.002),slit);rough=.109;metal=.01;wN=N;ao=1.;
+        hotDye=c*ray*(1.-slit)*(.447+.646*band+.512*inner)*dye.r
+          +vec3(1.7,1.743,1.548)*(1.766*star+.757*pow(area,97.))
+          +vec3(1.,.374,.028)*.448*pow(side,44.);
+      }
+      else if(finish==120||finish==122){
+        float show=1.-smoothstep(.001,.014,max(length(pr.dx),length(pr.dy)));
+        vec2 uv0=vUV*vec2(3.1,.316);
+        vec4 n1=textureGrad(uNoiseTex,uv0,pr.dx*vec2(3.1,.316),pr.dy*vec2(3.1,.316));
+        float strand=show*cos(233.*vUV.x+3.14*n1.g+2.86*vUV.y);
+        float body=.736+.537*n1.g+.138*strand+.173*grit;
+        albedo=vAlb*body;rough=.618+.161*grit+.102*strand;
+        wN=sn(N+warp*(.119*strand+.333*(n1.b-.45)),N);
+        nap=.054;sssAmt=.236*uSssEnabled;sssTint=vec3(.891,.131,.039);
+      }
     }
-    if(finish==116){rough=max(.319,rough);ao=.61;}
-    if(finish==118){
-      vec2 p=vUV*.3636364;
-      float d=length(p),r=atan(p.y,p.x+.0001);
-      float grain1=.58+.204*cos(53.*r+d*9.+cos(17.*r)*2.1)+.14*sin(31.*r+d*8.)+.072*sin(97.*r+cos(r*6.));
-      float band=smoothstep(.16,.387,d)*(1.-smoothstep(.537,.651,d));
-      float cut=length(p*vec2(6.995,1.974));
-      float slit=1.-smoothstep(.942,1.027,cut+.079*cos(p.y*21.43));
-      float inner=1.-smoothstep(.00,.31,abs(cut-1.14));
-      float edge=1.-smoothstep(.01,.077,abs(d-.646));
-      vec3 resin=mix(vec3(.077,.006,.001),vec3(.96,.226,.009),clamp(grain1*1.13*band+.117,0.,1.));
-      resin=mix(resin,vec3(1.,.668,.128),.591*inner+.089*band);
-      float ray=clamp(1.-smoothstep(.502,.913,d)-.164*p.y,.0,1.);
-      vec3 c=mix(vec3(.107,.048,.018),resin,ray)*(1.-.83*edge);
-      vec3 reflection=reflect(-V,N);
-      float area=max(.0,dot(reflection,normalize(vec3(-.51,.572,.621))));
-      float side=max(.0,dot(reflection,normalize(vec3(.52,-.693,.328))));
-      vec2 offset=p-vec2(-.167,.141);
-      float star=1.-smoothstep(.025,.092,length(offset*vec2(.906,1.13)));
-      star+=.454*(1.-smoothstep(.008,.034,length(p-vec2(-.293,.067))));
-      albedo=mix(c*.16,vec3(.001,.001,.002),slit);rough=.109;metal=.01;wN=N;ao=1.;
-      hotDye=c*ray*(1.-slit)*(.447+.646*band+.512*inner)*dye.r
-        +vec3(1.7,1.743,1.548)*(1.766*star+.757*pow(area,97.))
-        +vec3(1.,.374,.028)*.448*pow(side,44.);
-    }
-    if(finish==120||finish==122){
-      float show=1.-smoothstep(.001,.014,max(length(pr.dx),length(pr.dy)));
-      vec2 uv0=vUV*vec2(3.1,.316);
-      vec4 n1=textureGrad(uNoiseTex,uv0,pr.dx*vec2(3.1,.316),pr.dy*vec2(3.1,.316));
-      float strand=show*cos(233.*vUV.x+3.14*n1.g+2.86*vUV.y);
-      float body=.736+.537*n1.g+.138*strand+.173*grit;
-      albedo=vAlb*body;rough=.618+.161*grit+.102*strand;
-      wN=sn(N+warp*(.119*strand+.333*(n1.b-.45)),N);
-      nap=.054;sssAmt=.236*uSssEnabled;sssTint=vec3(.891,.131,.039);
-    }
-
 
 #endif
     if(finish==84){metal=.076;albedo=vAlb*.136;hotDye=vAlb*1.96;rough=.38;wN=N;}
@@ -6295,7 +6342,9 @@ void main() {
       albedo*=1.-.29*drop;
       hotDye+=drop*(vec3(.009,.013,.018)+vec3(.49,.561,.642)*lip);
     }
-  } else if (wet > 0.01 && uIsTransparent < 0.5 && finish!=42) {
+  }
+#ifndef TAILORED
+  else if (wet > 0.01 && uIsTransparent < 0.5 && finish!=42) {
     float por = clamp(uPorosity, 0.0, 1.0) * (1.0 - metal), soak = smoothstep(0.0, 0.7, wet) * por;
     albedo = pow(albedo, vec3(1.0 + 0.32 * soak)) * mix(1.0, mix(0.62, 0.42, smoothstep(0.6, 0.95, N.y)), soak);
     rough = mix(rough, rough * 0.72, soak);
@@ -6326,14 +6375,19 @@ void main() {
     filmR = mix(clamp(filmR, 0.16, 0.6), 0.045, puddle);
     filmN = sn(mix(filmN, N, mix(0.45, 0.80, lie) * film * (1.0 - puddle)), N);
   }
-
+#endif
   }
 #endif
 
   // ---------------------------------------------------------------- 5. shadow, debug
   float nlS = max(dot(wN, uSunDir), 0.0);
+#ifdef SCULPT
+  float shadow = 0.0;
+#else
   float shadow = finish<0&&(NdotLg > -0.3 || uThin > 0.5 || sssAmt > 0.01) ? sunShadow(vWorldPos, N, clamp(NdotLg, 0.0, 1.0), cheap) : 0.0;
-  if(finish>=0){
+  if(finish>=0)
+#endif
+  {
     // A receiver smaller than the blocker-search radius needs a stable filter.
     // A curved digit or nose otherwise pops between unrelated blockers every frame.
     vec3 q = vWorldPos + N*uShadowInfo.w*(.81+1.6*(1.-max(NdotLg,.0)));
@@ -6445,6 +6499,9 @@ void main() {
 
   // ---------------------------------------------------------------- 8. light the surface makes itself
   vec3 emissive = vec3(0.0);
+#ifdef SCULPT
+  if (uMolten > 0.5) albedo *= 0.2;
+#else
   if (uMatEmissiveStrength + vItem.z > 0.001 || uMolten > 0.5) {
   vec3 emCol = pow(max(uEmissiveColor, vec3(1e-3)), vec3(1.4));
   if (uMolten > 0.5 && uIsTransparent < 0.5) {
@@ -6458,7 +6515,9 @@ void main() {
     emissive *= uSelfLight;
   }
   }
-  if(finish>=0){
+  if(finish>=0)
+#endif
+  {
     float castEdge=1.-max(0.,dot(wN,V)), rim=castEdge*castEdge*castEdge;
     vec3 bounce=vec3(.78,.84,.95)*(.165+.285*max(0.,dot(wN,vec3(.47,.35,.79))));
     if(finish==40)bounce+=vec3(.115,.099,.071);
@@ -6663,9 +6722,8 @@ void main() {
     else { d[o + 16] = d[o + 17] = d[o + 18] = d[o + 19] = 1; }
     putParams(d, o, b); d[o + 27] = ((i * 0.61803398875) % 1 + 1) % 1;   // rank for thinning with distance
   }
-  function buildStatic(gl, r) {
-    const b = r.b, m = meshInfo(b.mesh); b.dirty = false;
-    if (!m) { r.count = 0; return; }
+  const prepared = new WeakMap();
+  function packStatic(b, m, r) {
     const n = Math.min(b.count, (b.mats.length / 16) | 0), ls = localSphere(m), idx = new Array(n), mats = b.mats;
     for (let i = 0; i < n; i++) idx[i] = i;
     if (n > 4) idx.sort(function (p, q) { return mats[p * 16 + 12] - mats[q * 16 + 12]; });
@@ -6689,7 +6747,21 @@ void main() {
         const v=r.sph[4*j+k]; a[k]=Math.min(a[k],v-h); a[k+3]=Math.max(a[k+3],v+h)
       }
     }
-    r.chunks = chunks; r.count = n; r.plant = (b.sway || 0) > 0 && maxRad < 1.4; r.stale = true; r.thin = (b.sway || 0) > 0 && n > 40; if (b.castShadow !== false && !b.transparent && !r.plant) Batches.casterVersion++;
+    r.chunks = chunks; r.count = n; r.plant = (b.sway || 0) > 0 && maxRad < 1.4; r.stale = true; r.thin = (b.sway || 0) > 0 && n > 40;
+    return r;
+  }
+  function buildStatic(gl, r) {
+    const b = r.b, m = meshInfo(b.mesh); b.dirty = false;
+    if (!m) { r.count = 0; return; }
+    // Only immutable cover layers enter this map. The packed data moves
+    // into the live record once; GL allocation still happens here.
+    const ready = prepared.get(b.mats);
+    if (ready) {
+      Object.assign(r, ready);
+      prepared.delete(b.mats);
+    } else packStatic(b,m,r);
+    const n = r.count;
+    if (b.castShadow !== false && !b.transparent && !r.plant) Batches.casterVersion++;
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, r.buf); gl.bufferData(gl.ARRAY_BUFFER, r.data.subarray(0, n * FLOATS), gl.STATIC_DRAW);
     if (r.vbo !== m.vbo) setupVao(gl, r, m);
@@ -6851,6 +6923,10 @@ void main() {
   const streams = { hero:makeStream(), casters: makeStream(), opaque: makeStream(), transparent: makeStream() };
 
   const Batches = {
+    prepareCover(layer) {
+      const mesh = meshInfo(layer.mesh);
+      if (mesh && layer.count) prepared.set(layer.mats, packStatic(layer,mesh,{cap:0}));
+    },
     casterVersion: 0,            // changes when static shadow casters do
     // Refresh view subsets: at most a few per frame, unless the camera jumped.
     updateViews(gl, cam) {
@@ -7275,24 +7351,47 @@ void main() {
   }
   function setBenders(gl, u) { gl.uniform1i(u.uBendN, _bendN); if (_bendN) { gl.uniform4fv(u.uBend, _bendPos); gl.uniform1fv(u.uBendK, _bendK); } }
   function tall(name) { const m = SDR.Meshes.get(name); if (!m) return 1; if (m._tall === undefined) { const k = m.bounds; m._tall = k && k.min ? Math.max(Math.abs(k.min[1]), Math.abs(k.max[1]), 0.02) : 1; } return m._tall; }
-  function setSway(gl, u, b) { gl.uniform4f(u.uSway, b.sway || 0, SDR.State.weather.windX, SDR.State.time, 0); if (b.sway > 0) gl.uniform1f(u.uTall, tall(b.mesh)); const c = SDR.State.camera.pos; gl.uniform4f(u.uCrowd, c[0], c[1], c[2], b.sway > 0 && b.count > 40 ? 1 : 0); }
+  function setSway(gl, u, b) {
+    // Crowd and bend short-circuit when their switches are zero. A long
+    // run of rigid pieces only needs the transition out of wind once.
+    const sway = b.sway || 0;
+    if (!sway && u._still) return;
+    const state = SDR.State, c = state.camera.pos;
+    gl.uniform4f(u.uSway, sway, state.weather.windX, state.time, 0);
+    if (sway > 0) gl.uniform1f(u.uTall, tall(b.mesh));
+    gl.uniform4f(u.uCrowd, c[0], c[1], c[2], sway > 0 && b.count > 40 ? 1 : 0);
+    u._still = !sway;
+  }
+  const rigNames = /^(dario|capling|rivetback|boss)_/;
+  function isRigMaterial(name) { return rigNames.test(name); }
   function bindInstShadow(gl, b, R) { setSway(gl, R._shadowU, b); }
   function bindInstMain(gl, b, R) {
     const mat = SDR.Textures.getMaterial(b.material), p = mat.params;
     if (!R._glass) {
       const leaf = p.thin !== undefined ? !!p.thin : mat.baseName === 'foliage';
       const authored = !leaf && b.mesh?.startsWith('sdr3_');
-      const c = leaf ? R._leafU : authored ? R._castU : R._far ? R._farU : R._pbrU;
-      if (c !== R._curU) { gl.useProgram(leaf ? R._leafProg : authored ? R._castProg : R._far ? R._farProg : R._pbrProg); R._curU = c; R._instMat = null; }
+      const tailored = authored && !p.triplanar && isRigMaterial(mat.name);
+      const types = R._passes;
+      const program = leaf ? types.leaf : tailored ? types.rig : authored ? types.sculpt :
+                      R._far ? types.far : types.world;
+      if (program.u !== R._curU) { gl.useProgram(program.p); R._curU = program.u; R._instMat = null; }
     }
     const u = R._curU;
-    if (R._instMat !== b.material) { R._instMat = b.material; R._bindMaterial(gl, u, mat); }
+    if (R._instMat !== b.material) {
+      R._instMat = b.material;
+      R._bindMaterial(gl, u, mat);
+    }
     setSway(gl, u, b);
-    gl.uniform4f(u.uColorTint, 1, 1, 1, 1);
-    gl.uniform1f(u.uSssStrength, p.sssStrength || 0);
-    gl.uniform1f(u.uMossAffinity, p.mossAffinity || 0);
-    gl.uniform1f(u.uTriplanar, ownUV(b.mesh) ? 0 : R._tri);
-    gl.uniform1f(u.uTriWorld, b.key !== undefined ? 1 : 0);
+    const tri = p.triplanar && !ownUV(b.mesh) ? +p.triplanar : 0;
+    const world = b.key !== undefined ? 1 : 0;
+    if (u.uTriplanar && tri !== u._tri) {
+      gl.uniform1f(u.uTriplanar, tri);
+      u._tri = tri;
+    }
+    if (u.uTriWorld && world !== u._world) {
+      gl.uniform1f(u.uTriWorld, world);
+      u._world = world;
+    }
   }
 
   function depthTarget(gl, size) {
@@ -7491,7 +7590,8 @@ void main() {
         gl.bindVertexArray(R._skyVao);gl.drawArrays(gl.TRIANGLES,0,3);gl.bindVertexArray(null);
         SDR.State.metrics.drawCalls++;SDR.State.metrics.triangles++;
         for(let i=0;i<5;i++){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,null)}
-        R._bindFrameTextures(gl);
+        // Units 5..12, shadow samplers and probes survived the resolve.
+        R._bindDetailTextures(gl);
         for(let it of g.items)rq.opaque.push(it);
         g.items.length=0;
       }
@@ -7612,12 +7712,12 @@ void main() {
       gl.useProgram(null);
     },
 
-    // All weather states share a pre-warmed program. The four remaining
-    // passes differ in geometry or blending, not current lighting conditions.
+    // One warm program for each surface class. Weather, time of day and
+    // animation stay dynamic; entering a new area never recompiles a variant.
     _startSurfaces(gl) {
       const sh = function (type, src) { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); return x; };
-      this._surfaces = ['', 'LEAF', 'FAR', 'TRANSPARENT', 'SCULPT'].map(function (tag) {
-        const d = ['INSTANCED', tag].filter(Boolean).map(function (x) { return '#define ' + x + ' 1'; }).join('\n'), put = function (x) { return x.replace('#version 300 es', '#version 300 es\n' + d); };
+      this._surfaces = ['', 'LEAF', 'FAR', 'TRANSPARENT', 'SCULPT', 'TAILORED'].map(function (tag) {
+        const d = ['INSTANCED', tag === 'TAILORED' && 'SCULPT', tag].filter(Boolean).map(function (x) { return '#define ' + x + ' 1'; }).join('\n'), put = function (x) { return x.replace('#version 300 es', '#version 300 es\n' + d); };
         const p = gl.createProgram(), v = sh(gl.VERTEX_SHADER, put(G.PBR_VERT)), f = sh(gl.FRAGMENT_SHADER, put(G.PBR_FRAG)); gl.attachShader(p, v); gl.attachShader(p, f); gl.linkProgram(p);
         return { p, v, f, name: 'PBR ' + tag, u: null };
       });
@@ -7628,9 +7728,14 @@ void main() {
         if (e.u) continue;
         if (!gl.getProgramParameter(e.p, gl.LINK_STATUS)) { const msg = '[SDR.Renderer] ' + e.name + ': ' + (gl.getShaderInfoLog(e.f) || gl.getShaderInfoLog(e.v) || gl.getProgramInfoLog(e.p)); console.error(msg); this.shaderErrors.push(msg); }
         gl.deleteShader(e.v); gl.deleteShader(e.f); e.u = getUniformLocations(gl, e.p, this._names);
-        gl.useProgram(e.p); for (let i = 0; i < units.length; i++) if (e.u[units[i]]) gl.uniform1i(e.u[units[i]], i); gl.useProgram(null);
+        gl.useProgram(e.p);
+        // Instance colours are vertex attributes. The batch multiplier
+        // stays white for this program's whole lifetime, including restore.
+        if (e.u.uColorTint) gl.uniform4f(e.u.uColorTint, 1, 1, 1, 1);
+        for (let i = 0; i < units.length; i++) if (e.u[units[i]]) gl.uniform1i(e.u[units[i]], i); gl.useProgram(null);
       }
       const t = this._surfaces;
+      this._passes = { world:t[0], leaf:t[1], far:t[2], glass:t[3], sculpt:t[4], rig:t[5] };
       this._pbrProg = t[0].p; this._pbrU = t[0].u; this._leafProg = t[1].p; this._leafU = t[1].u; this._farProg = t[2].p; this._farU = t[2].u; this._glassProg = t[3].p; this._glassU = t[3].u;
       this._castProg = t[4].p; this._castU = t[4].u;
     },
@@ -7885,9 +7990,14 @@ void main() {
       state.metrics.drawCalls++; state.metrics.triangles++;
     },
 
+    _bindDetailTextures(gl) {
+      const t = SDR.Textures;
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, t?.microDetailTex || this._fallbackMicro);
+      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, t?.noiseTex || this._fallbackNoise);
+    },
     _bindFrameTextures(gl) {
       const t = SDR.Textures, set = function (u, tgt, tex) { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(tgt, tex); };
-      set(3, gl.TEXTURE_2D, (t && t.microDetailTex) || this._fallbackMicro); set(4, gl.TEXTURE_2D, (t && t.noiseTex) || this._fallbackNoise);
+      this._bindDetailTextures(gl);
       const sh = this._shadowTex || this._fallbackShadowTex;
       set(5, gl.TEXTURE_2D, sh); set(6, gl.TEXTURE_CUBE_MAP, Env.spec()); set(7, gl.TEXTURE_CUBE_MAP, Env.irr()); set(8, gl.TEXTURE_2D, this._visTex); set(9, gl.TEXTURE_2D, sh);
       set(10, gl.TEXTURE_2D, this._farTex); set(11, gl.TEXTURE_2D, (t && t.stainTex) || this._fallbackNoise); set(12, gl.TEXTURE_2D_ARRAY, (t && t.ground && t.ground.albedoHeight) || null);
@@ -7949,6 +8059,7 @@ void main() {
 
     _uploadFrameUniforms(gl, state, prog, u) {
       const cam = state.camera, w = state.weather, s = state.settings, r = Env.rig, sh = cam.shakeOffset;
+      u._material = null;
       gl.useProgram(prog);
       Env.setSky(gl, u, state, _sunDirNorm, false);
       if(u.uSense){
@@ -7978,7 +8089,7 @@ void main() {
       gl.uniform1f(u.uFogDensity, r.fogDensity); gl.uniform1f(u.uFogStart, r.fogStart); gl.uniform1f(u.uSkyFill, r.skyFill);
       gl.uniform1f(u.uGlobalWetness, w.wetness); gl.uniform1f(u.uRainIntensity, w.rainIntensity); gl.uniform1f(u.uAshIntensity, w.ashIntensity);
       gl.uniform1f(u.uPomEnabled, s.pomEnabled ? 1 : 0); gl.uniform1f(u.uSssEnabled, s.sssEnabled ? 1 : 0); gl.uniform1i(u.uDebugView, s.debugView | 0);
-      gl.uniform1f(u.uLightGain, r.lightGain); gl.uniform1i(u.uLightCount, _lightN); gl.uniform1i(u.uLavaN, _lavaN); gl.uniform1f(u.uTriWorld, 0); gl.uniform4fv(u.uFill, r.fill); gl.uniform1f(u.uBodyTint, 0.6);
+      gl.uniform1f(u.uLightGain, r.lightGain); gl.uniform1i(u.uLightCount, _lightN); gl.uniform1i(u.uLavaN, _lavaN); gl.uniform4fv(u.uFill, r.fill); gl.uniform1f(u.uBodyTint, 0.6);
       if (_lightN) { gl.uniform4fv(u.uLightPosRad, _lightPosRadArr); gl.uniform4fv(u.uLightColorInt, _lightColorIntArr); gl.uniform3fv(u.uLightRad, _lightRad); }
       if (_lavaN) gl.uniform4fv(u.uLava, _lava);
     },
@@ -7987,8 +8098,14 @@ void main() {
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, (mat && mat.albedoTex) || this._fallbackAlbedo);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, (mat && mat.normalHeightTex) || this._fallbackNormal);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, (mat && mat.ormSssTex) || this._fallbackOrm);
+      // Texture units are global; scalar uniforms stay with the program
+      // when another batch is drawn. Invalidate each frame for live edits.
+      if (mat && u._material === mat) return;
+      u._material = mat;
       const p = (mat && mat.params) || _noParams, bc = (mat && mat.baseColor) || _defaultBaseColor;
       const sc = p.sssColor || _defaultSssColor, ec = p.emissiveColor || _defaultEmissiveColor, bn = mat ? mat.baseName : '';
+      if (u.uSssStrength) gl.uniform1f(u.uSssStrength, p.sssStrength || 0);
+      if (u.uMossAffinity) gl.uniform1f(u.uMossAffinity, p.mossAffinity || 0);
       gl.uniform3f(u.uBaseColor, bc[0], bc[1], bc[2]);
       gl.uniform1f(u.uPomScale, p.pomScale || 0);
       gl.uniform3f(u.uSssColor, sc[0], sc[1], sc[2]);
@@ -8000,7 +8117,7 @@ void main() {
       gl.uniform1f(u.uMicroScale, p.microScale === undefined ? 6 : p.microScale);
       const nm = (mat && mat.name) || '';
       gl.uniform1f(u.uLift, /^(dario|capling|rivetback)_/.test(nm) ? Env.rig.lift : 0);
-      gl.uniform1f(u.uActor, /^(dario|capling|rivetback|boss)_/.test(nm) ? 1 : bn === 'brass' ? 0.6 : 0);
+      gl.uniform1f(u.uActor, isRigMaterial(nm) ? 1 : bn === 'brass' ? 0.6 : 0);
       if(SDR.City?.pick&&u.uSubstrate){
          const tag=/wood|crate|plank|bark|timber/.test(nm)?2:/tac_plant|leaf|grass|vine|twig|moss|fern/.test(nm)?3:
            /iron|bridge|gold|coin|steel|metal|chain|brass/.test(nm)?4:/cloth|sail|flag|fabric/.test(nm)?5:
@@ -8008,7 +8125,7 @@ void main() {
          gl.uniform1i(u.uSubstrate,tag)
       }
       gl.uniform1f(u.uKind, /skin|glove/.test(nm) && bn === 'fabric' ? 2 : /leather|hair/.test(nm) ? 0 : bn === 'fabric' && nm !== 'cloud_soft' ? 1 : 0);
-      this._tri = +p.triplanar || 0;
+
       const T = SDR.Textures, lock = /^(dario|capling|rivetback|boss|question|coin|metal_pipe|flag|mushroom|conduit|fireball|ember)/.test(nm);     // characters and items keep their own surface
       gl.uniform3f(u.uWorldMix, lock || !T.stainTex ? 0 : +p.stain || 0, lock || !T.ground ? 0 : (+p.ground || 0) * (SDR.State.levelIndex === 1 ? 0.75 : 1), +p.sheen || 0);
       gl.uniform1f(u.uSelfLight, bn === 'brass' ? 0.05 : 1);      // gold is lit by the world, not by itself
@@ -8095,6 +8212,8 @@ void main() {
       if(this.prepass)gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.colorMask(true, true, true, true); gl.depthFunc(gl.LEQUAL);
 
+      const rigProgram = this._passes.rig;
+      this._uploadFrameUniforms(gl, state, rigProgram.p, rigProgram.u); setBenders(gl, rigProgram.u);
       this._uploadFrameUniforms(gl, state, this._castProg, this._castU); setBenders(gl, this._castU);
       this._uploadFrameUniforms(gl, state, this._farProg, this._farU); setBenders(gl, this._farU);
       this._uploadFrameUniforms(gl, state, this._leafProg, this._leafU); setBenders(gl, this._leafU);
@@ -8188,7 +8307,7 @@ void main() {
       if (this._inset?.p)ctx.deleteProgram(this._inset.p);
       if (this._skyProg) ctx.deleteProgram(this._skyProg);
       for (const e of this._surfaces || []) ctx.deleteProgram(e.p);
-      this._surfaces = null;
+      this._surfaces = this._passes = null;
       if (this._skyVao) ctx.deleteVertexArray(this._skyVao);
       if (this._shadowFbo) ctx.deleteFramebuffer(this._shadowFbo);
       if (this._shadowTex) ctx.deleteTexture(this._shadowTex);
@@ -8698,23 +8817,27 @@ void main() {
   vec3 fs = c.rgb * max(c.a, 0.0);
   float fw = max(c.a, 0.0) + 1e-5;
   fs += c.rgb * 1e-5;
+  vec3 ns = vec3(0.0);
+  float nw = 0.0;
+  // The near and far spirals use the same phases. Only the radii
+  // and weights differ. All presets use at least as many far taps.
   for (int i = 0; i < uTapsFar; i++) {
-    float r = sqrt((float(i) + 0.5) / float(uTapsFar)) * sr, t = float(i) * GA + rot;
-    vec4 s = textureLod(uPreTex, vUV + vec2(cos(t), sin(t)) * r * tx, 0.0);
+    float t = float(i) * GA + rot;
+    vec2 dir = vec2(cos(t), sin(t));
+    float r = sqrt((float(i) + 0.5) / float(uTapsFar)) * sr;
+    vec4 s = textureLod(uPreTex, vUV + dir * r * tx, 0.0);
     float e = (c.a > 0.0 ? min(s.a, c.a) : s.a) * uRad;
     float w = s.a > 0.01 ? clamp(e - r + 1.0, 0.0, 1.0) : 0.0;
     w *= 1.0 + min(max(s.r, max(s.g, s.b)) * 0.35, 2.0);
     fs += s.rgb * w; fw += w;
+    if (i < uTapsNear) {
+      r = sqrt((float(i) + 0.5) / float(uTapsNear)) * uRad;
+      s = textureLod(uPreTex, vUV + dir * r * tx, 0.0);
+      w = s.a < -0.01 ? clamp(-s.a * uRad - r + 1.0, 0.0, 1.0) : 0.0;
+      ns += s.rgb * w; nw += w;
+    }
   }
   oFar = vec4(fs / fw, 1.0);
-  vec3 ns = vec3(0.0);
-  float nw = 0.0;
-  for (int i = 0; i < uTapsNear; i++) {
-    float r = sqrt((float(i) + 0.5) / float(uTapsNear)) * uRad, t = float(i) * GA + rot;
-    vec4 s = textureLod(uPreTex, vUV + vec2(cos(t), sin(t)) * r * tx, 0.0);
-    float w = s.a < -0.01 ? clamp(-s.a * uRad - r + 1.0, 0.0, 1.0) : 0.0;
-    ns += s.rgb * w; nw += w;
-  }
   float cover = nw / float(uTapsNear);
   if (c.a < -0.01) { float k = 0.35 * float(uTapsNear) * clamp(-c.a, 0.1, 1.0); ns += c.rgb * k; nw += k; }
   float al = max(clamp(cover * 1.7, 0.0, 1.0), smoothstep(0.05, 0.3, -c.a));
@@ -33612,10 +33735,10 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     return false;
   }
   // top of the ground under (x, z), or -99
-  function ground(x,z,y) {
+  function ground(x,z,y,world=L) {
     let g=-99;
     for(let k=0;k<4;k++){
-      let a=k===0?L.solids:k===1?L.platforms:k===2?L.yards:L.alternates;
+      let a=k===0?world.solids:k===1?world.platforms:k===2?world.yards:world.alternates;
       if(!a)continue;
       for(let i=0;i<a.length;i++){
         let s=a[i],t=s.y+s.h;
@@ -33630,19 +33753,19 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
   function flush(key, mesh, material, l, o) { if (l.m.length) Engine.setStaticBatch('tac_' + key, Object.assign({ mesh: mesh, material: material, mats: new Float32Array(l.m), tints: new Float32Array(l.t), count: l.m.length / 16 }, o)); }
   // feet: everything that stands on the ground: [x, z, halfX, halfZ, y, round]
   const feet = [], puddles = [];
-  function findFeet() {
+  function findFeet(L,feet) {
     feet.length = 0;
     for (const p of L.pipes) feet.push([p.x + p.w / 2, p.z || 0, p.w * 0.452, p.d * 0.452, p.y, 1]);
-    for (const b of L.destructibles) if (ground(b.x + b.w / 2, 0, b.y) > b.y - 0.05) feet.push([b.x + b.w / 2, b.z || 0, b.w / 2, (b.d || 1) / 2, b.y, 0]);
+    for (const b of L.destructibles) if (ground(b.x + b.w / 2, 0, b.y, L) > b.y - 0.05) feet.push([b.x + b.w / 2, b.z || 0, b.w / 2, (b.d || 1) / 2, b.y, 0]);
     for (const p of L.props) if (p.mesh === 'pillar' && p.pos[1] >= 2 && p.pos[2] > -2.8 && p.pos[2] < 1.7) feet.push([p.pos[0], p.pos[2], p.scale[0] * 0.47, p.scale[2] * 0.47, p.pos[1], 1]);
-    for (const s of L.solids) if (!s.invisible && s.y > 1 && s.w < 4 && ground(s.x + s.w / 2, 0, s.y) > s.y - 0.05) feet.push([s.x + s.w / 2, s.z || 0, s.w / 2, s.d / 2, s.y, 0]);
+    for (const s of L.solids) if (!s.invisible && s.y > 1 && s.w < 4 && ground(s.x + s.w / 2, 0, s.y, L) > s.y - 0.05) feet.push([s.x + s.w / 2, s.z || 0, s.w / 2, s.d / 2, s.y, 0]);
   }
   // Biological cover is static, seeded separately for each piece of the path.
   // Generate the visible piece before the opening shot, then amortize the rest
   // over following display frames. A zone restart reuses the packed arrays,
   // never their disposable GL buffers or the dynamic footprints.
   const beds = new Map(), seeding = [];
-  function seedCover(floors) {
+  function seedCover(floors,L,feet,seeding) {
     seeding.length=0;
     let lo=Infinity, hi=-Infinity;
     for(const s of floors){lo=min(lo,s.x);hi=max(hi,s.x+s.w)}
@@ -33664,39 +33787,11 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       seeding.push({j,left,right,floors,closeTo,blocks})
     }
   }
-  function streamCover(x,opening=false) {
-    if(!seeding.length)return;
-    for(let pass=0;pass<2&&seeding.length;pass++){
-      let nearest=Infinity, which=0;
-      for(let k=0;k<seeding.length;k++){
-        let b=seeding[k],d=Math.max(b.left-x,x-b.right,0);
-        if(d<nearest){nearest=d;which=k}
-      }
-      if((opening||pass)&&nearest>14.)break;
-      const {j,floors,blocks,closeTo}=seeding.splice(which,1)[0],id=li+':'+j;
-      let cache=beds.get(id);
-      if(!cache){
-        cache=[];const api={list,put,floors,feet:closeTo,
-          blocked(x,z,y,pad) {
-            for(let i=0;i<blocks.length;i++)if(inBox(blocks[i],x,z,y,pad))return true;
-            return false;
-          },
-          flush(key,mesh,material,l,opts) {
-            if(l.m.length)cache.push({key:'tac_'+key+':'+j,mesh,material,mats:new Float32Array(l.m),
-                                     tints:new Float32Array(l.t),count:l.m.length/16,...opts})
-          }};
-        const cover=SDR.GroundCover;
-        [cover.build,cover.wet,cover.burnt][li]({solids:floors},M.SeededRNG(0x7ac0+li+7231*j),api);
-        beds.set(id,cache)
-      }
-      for(let layer of cache)Engine.setStaticBatch(layer.key,{...layer})
-    }
-  }
-  function build() {
-    const r = M.SeededRNG(0x7ac0 + li), ring = list(), heap = list(), grit = list(), soot = list(); findFeet(); puddles.length = 0;
+  function layout(L,li,batches,feet,seeding) {
+    findFeet(L,feet);
     // what the set has put on the walkway level since: terraces to plant, walls to skirt
     const floors = L.solids.filter(function (s) { return !s.invisible && s.w >= 1.5; }), walls = [];
-    S.staticBatches.forEach(function (b, key) {
+    batches.forEach(function (b, key) {
       if (key.indexOf('tac_') === 0) return; const span = li === 1 && b.mesh === 'set_span', wall = /^wm_(course|wall|pillar)/.test(b.mesh) && !/_far$/.test(b.mesh); if (!span && !wall) return;
       const q = Me.get(b.mesh).bounds; if (!q) return;
       for (let i = 0; i < b.count; i++) {
@@ -33708,7 +33803,79 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     });
     for (const f of floors) if (f.z0 !== undefined) { f.d = f.z1 - f.z0; f.z = (f.z0 + f.z1) / 2; } const use = floors.filter(function (f) { return f.d > 0.3; });
     for (const w of walls) if (abs(w[5]) < 0.1) feet.push([w[0], w[1], w[2], w[3], w[4], 2]);
-    seedCover(use.filter(s=>s.id!=='l0_mid_step'));
+    seedCover(use.filter(s=>s.id!=='l0_mid_step'),L,feet,seeding);
+    return use;
+  }
+  function packCover(li,{j,floors,blocks,closeTo}) {
+    const cache=[];
+    const api={list,put,floors,feet:closeTo,
+      blocked(x,z,y,pad) {
+        for(let i=0;i<blocks.length;i++)if(inBox(blocks[i],x,z,y,pad))return true;
+        return false;
+      },
+      flush(key,mesh,material,l,opts) {
+        if(l.m.length)cache.push({key:'tac_'+key+':'+j,mesh,material,mats:new Float32Array(l.m),
+                                 tints:new Float32Array(l.t),count:l.m.length/16,...opts})
+      }};
+    const cover=SDR.GroundCover;
+    [cover.build,cover.wet,cover.burnt][li]({solids:floors},M.SeededRNG(0x7ac0+li+7231*j),api);
+    return cache;
+  }
+
+  // The two wet beds in the opening shot contain thousands of tufts.
+  // Pack one per frame during the previous flag descent. A direct start,
+  // skipped descent or changed support still takes the ordinary path.
+  const pending = new Map();
+  let patches = null, toPack = null;
+  function fingerprint(bed) {
+    const box = b => [b.x,b.y,b.z,b.w,b.h,b.d];
+    return JSON.stringify([bed.floors.map(box),bed.blocks.map(box),bed.closeTo]);
+  }
+  function prepareRain() {
+    if (!patches) {
+      // The level builder returns fresh data. Never move the current player
+      // or register future walls, flames or batches in the live world.
+      const next = SDR.Levels.buildLevel(1), queue = [];
+      layout(next,1,SDR.SetDressing.wetSupports(next),[],queue);
+      const x = next.spawn[0];
+      patches = queue.filter(b => Math.max(b.left-x,x-b.right,0)<=14);
+      return;
+    }
+    if (toPack) {
+      for (const layer of toPack) SDR.RenderBatches.prepareCover(layer);
+      toPack = null;
+      return;
+    }
+    const bed = patches.shift();
+    if (!bed) return;
+    const id = '1:'+bed.j;
+    if (!beds.has(id)) {
+      toPack = packCover(1,bed);
+      pending.set(id, {key:fingerprint(bed), layers:toPack});
+    }
+  }
+  function streamCover(x) {
+    for(let pass=0;pass<2&&seeding.length;pass++){
+      let nearest=Infinity, which=0;
+      for(let k=0;k<seeding.length;k++){
+        let b=seeding[k],d=Math.max(b.left-x,x-b.right,0);
+        if(d<nearest){nearest=d;which=k}
+      }
+      if(pass && nearest>14.)break;
+      const bed=seeding.splice(which,1)[0],id=li+':'+bed.j;
+      let cache=beds.get(id);
+      if(!cache){
+        const staged=pending.get(id);
+        cache=staged && staged.key===fingerprint(bed) ? staged.layers : packCover(li,bed);
+        pending.delete(id);
+        beds.set(id,cache);
+      }
+      for(let layer of cache)Engine.setStaticBatch(layer.key,{...layer})
+    }
+  }
+  function build() {
+    const r = M.SeededRNG(0x7ac0 + li), ring = list(), heap = list(), grit = list(), soot = list(); puddles.length = 0;
+    const use=layout(L,li,S.staticBatches,feet,seeding);
     // contact skirts: a hand of silt and grit in the colour of the stone it fell from, never a moulded collar
     const soil = [[0.86, 0.79, 0.68], [0.5, 0.5, 0.5], [0.6, 0.63, 0.68]][li], gr = [[0.95, 0.9, 0.8], [0.52, 0.54, 0.56], [0.34, 0.33, 0.33]][li], ok = function (x, z, y) { return ground(x, z, y) > y - 0.05 || use.some(function (s) { return abs(s.y + s.h - y) < 0.12 && x > s.x && x < s.x + s.w && abs(z - (s.z || 0)) < s.d / 2; }); };
     for (const f of feet) {
@@ -34091,6 +34258,9 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     fixedUpdate(dt) { step(dt, true); },
     update(dt) {
       if(seeding.length)streamCover(S.player?.x??camX);
+      else if (li===0 && S.mode==='level_clear' && S.curtainTime>.75 && (!patches || patches.length || toPack)) {
+        prepareRain();
+      }
       if (S.mode === 'title') step(min(dt, 1 / 60), false); },
     submitRender(al) {
       if (!L) return; const t0 = performance.now(); for (let i = 0; i < dyns.length; i++) dyns[i].count = 0;
@@ -36061,18 +36231,22 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     if (mesh.startsWith('wm_tree') && z < -5 && z >= -14 && MS.has(mesh + '_mid')) return mesh + '_mid';
     return Math.abs(z) > (mesh.startsWith('wm_shrub') || mesh.startsWith('wm_fern') ? 4.2 : 14) && MS.has(mesh + '_far') ? mesh + '_far' : mesh;
   }
-  function put(mesh, material, x, y, z, s, ry, o) {
+  function serviceDepth(level, mesh, x, y, z) {
     // Keep the service gates open. Re-site stored material behind the new
     // loading edge, retaining its silhouette and height in the distant scene.
-    if(z< -1.388&&z>-6.12&&y>-.16&&y<5.69&&State.level?.yards&&
+    if(z< -1.388&&z>-6.12&&y>-.16&&y<5.69&&level?.yards&&
        /wm_(?:wall|scaffold|ladder|hoist|course|bucket|rubble|barrow|amphora)|set_(?:poles|tent|logs|barricade|coals|cradle)/.test(mesh)){
-      let g=State.level.lockGate;
+      let g=level.lockGate;
       if(g&&x>g.lo-.43&&x<g.hi+.43&&z> -g.back-.541)z-=g.back-.973;
-      for(const q of State.level.yards)if(x>q.lo-.81&&x<q.hi+.81&&z> -q.back-.825){
+      for(const q of level.yards)if(x>q.lo-.81&&x<q.hi+.81&&z> -q.back-.825){
         z-=q.back-.87;
         break
       }
     }
+    return z;
+  }
+  function put(mesh, material, x, y, z, s, ry, o) {
+    z=serviceDepth(State.level,mesh,x,y,z);
     mesh = pick(mesh, x, z);
     if (!MS.has(mesh)) return false; o = o || {};
     const mt = mat(material), sh = o.sh === undefined ? z > -9 && z < 2.5 && !NOCAST.test(mesh) : o.sh;
@@ -36233,16 +36407,39 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
   // ==========================================================================
   // 6. Level 2: the gorge at night. Warm lamps are the key, everything else stays dark blue.
   // ==========================================================================
-  let shelves = [];
-  function shelf(x0, x1, depth) { const n = Math.max(1, Math.round((x1 - x0) / 7)), w = (x1 - x0) / n; shelves.push([x0, x1, depth]); for (let i = 0; i < n; i++) { const x = x0 + (i + 0.5) * w; put('set_span', 'stone_cut', x, 1.93, -1.6 - depth / 2, [w / 7, 1, depth / 2.7], 0, { moss: 0.05, t: [0.82, 0.84, 0.88] }); } for (let i = 0; i <= n; i++) put('set_pier', 'stone_cut', clamp(x0 + i * w, x0 + 1.2, x1 - 1.2), -1.3, -1.6 - depth / 2, [0.8, 1, depth / 3], 0, { t: [0.8, 0.82, 0.86] }); }
+  function shelf(place, x0, x1, depth) { const n = Math.max(1, Math.round((x1 - x0) / 7)), w = (x1 - x0) / n; for (let i = 0; i < n; i++) { const x = x0 + (i + 0.5) * w; place('set_span', 'stone_cut', x, 1.93, -1.6 - depth / 2, [w / 7, 1, depth / 2.7], 0, { moss: 0.05, t: [0.82, 0.84, 0.88] }); } for (let i = 0; i <= n; i++) place('set_pier', 'stone_cut', clamp(x0 + i * w, x0 + 1.2, x1 - 1.2), -1.3, -1.6 - depth / 2, [0.8, 1, depth / 3], 0, { t: [0.8, 0.82, 0.86] }); }
   const sy = 1.95;
-  function parapet(x0, x1, z, holes) { for (let x = x0 + 1; x < x1; x += 2) { if (holes && holes.some(h => x > h[0] && x < h[1])) continue; put(any('wm_course_b', 'brick_block'), 'stone_cut', x, sy + (MS.has('wm_course_b') ? 0 : 0.25), z, MS.has('wm_course_b') ? 1 : [2, 0.5, 0.4], 0, { t: [0.85, 0.87, 0.9] }); } }
+  function parapet(place, x0, x1, z, holes) { for (let x = x0 + 1; x < x1; x += 2) { if (holes && holes.some(h => x > h[0] && x < h[1])) continue; place(any('wm_course_b', 'brick_block'), 'stone_cut', x, sy + (MS.has('wm_course_b') ? 0 : 0.25), z, MS.has('wm_course_b') ? 1 : [2, 0.5, 0.4], 0, { t: [0.85, 0.87, 0.9] }); } }
+  function spans(place) {
+    shelf(place, 27.6, 41.4, 3.2);
+    shelf(place, 52.6, 60, 2.6);
+    shelf(place, 63.4, 77.6, 4.2);
+  }
+  function rails(place) {
+    parapet(place, 27.6, 41.4, -4.6, [[33, 36.2]]);
+    parapet(place, 52.6, 60, -4, [[57, 60]]);
+    parapet(place, 63.4, 77.6, -5.6, [[72.6, 75.4]]);
+  }
+  // Provide the same support geometry to the planter without touching
+  // active scenery, weather, fire, random streams or any GL object.
+  function wetSupports(level) {
+    const supports = new Map();
+    function record(mesh, material, x, y, z, scale, yaw) {
+      if (!MS.has(mesh) || mesh === 'set_pier') return;
+      const m = M.mat4();
+      z=serviceDepth(level,mesh,x,y,z);
+      M.mat4TRS(m, [x,y,z], M.quatFromEuler(0,yaw,0), scale);
+      supports.set('support:'+supports.size, {mesh, count:1, mats:m});
+    }
+    spans(record);
+    rails(record);
+    return supports;
+  }
   function set1(L) {
-    shelves = [];
     terrain({ m: 'soil', t: [0.7, 0.7, 0.68], moss: 0.3 }, { m: 'cliff', t: [0.95, 0.95, 0.95], moss: 0.05 });
     for (const s of L.solids) { if (s.invisible || s.y > 0.1 || s.w < 3 || s.x < 0) continue; const n = Math.max(1, Math.round(s.w / 7.5)), w = s.w / n; if (s.x < 94) { for (let i = 0; i <= n; i++) put('set_pier', 'stone_cut', clamp(s.x + i * w, s.x + 1.3, s.x + s.w - 1.3), 0, 0, 1, 0, { t: [0.95, 0.96, 1] }); if (s.w > 6) for (let i = 0; i < n; i++) put('set_span', 'stone_cut', s.x + (i + 0.5) * w, 0.01, 0, [w / 7, 1, 1.05], 0, { t: [0.95, 0.96, 1] }); } else foundations({ solids: [s] }, 'set_croft', 4, 'stone_cut', { t: [0.95, 0.96, 1] }); }
     foundations({ solids: [L.solids[0]] }, 'set_plinth', 4, 'basalt', {});
-    shelf(27.6, 41.4, 3.2); shelf(52.6, 60, 2.6); shelf(63.4, 77.6, 4.2);
+    spans(put);
     const NEAR = { t: [0.95, 0.96, 1] }, ROCK = { t: [1, 1, 1], sh: false }, CL = ['wm_cliff_a', 'wm_cliff_b', 'wm_cliff_c', 'wm_cliff_d'];
     // the gorge: a lower wall with the hamlets on its shelf, an upper wall behind them, a broken skyline. Set back where water sheds.
     const notch = x => x === 48 ? -2.6 : x === 84 ? -2 : 0;
@@ -36267,7 +36464,7 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
     scatter(70, -8, 24, -5, -2.3, (x, z) => { const s = r.range(0.2, 0.8); on('rock_boulder', 'rock', x, z, [s * 1.3, s, s], r.range(0, 6), {}); });
     for (let i = 0; i < 14; i++) { const x = -3 + i * 1.95; put('cone', 'rock', x, 11.4 - 0.5, -2 - (i * 37 % 23) / 7, [0.5, 1.4 + (i * 53 % 17) / 9, 0.5], i, { rx: PI, sh: false }); }
     on('wm_wall_a', 'stone_ruin', 112.4, -6.8, [1.2, 1.5, 1.1], 0.1, NEAR); on('wm_wall_b', 'stone_ruin', 98.4, -6.4, 1.2, 0.1, NEAR); on('wm_retain_a', 'stone_ruin', 120, -7.6, 1, -0.05, NEAR); on('wm_rubble_c', 'stone_ruin', 110, -5.2, 1, 0.3, NEAR);
-    parapet(27.6, 41.4, -4.6, [[33, 36.2]]); parapet(52.6, 60, -4, [[57, 60]]); parapet(63.4, 77.6, -5.6, [[72.6, 75.4]]);
+    rails(put);
 
     // ---- story: the haulers crossed in the storm, lost the cart, camped, and were chased on; burn marks get fresher ----
     const heat = (x, y, z, s, k) => { put('set_scorch', 'rock', x, y, z, s, x, { t: [0.12, 0.1, 0.09], sh: false }); if (k > 0) { for (const e of [0, 1]) put('set_coals_' + (e + 1), 'rock', x, y - 0.02, z, [s * 0.55, 0.35, s * 0.4], x + e, { em: HOT[e + 1][0] * 0.5 * Math.min(1, k), t: HOT[e + 1][1], sh: false }); if (k >= 1) flame(x, y + 0.02, z, 0.16 * k, 'coals', { intensity: 0.8, radius: 4 }); } };
@@ -36353,7 +36550,7 @@ void main(){vec2 p=vW.xz;float n=texture(uNoise,p*.21+vS*3.).r*.6+texture(uNoise
       for (let i = 0; i < near.length && i < 6 && State.lights.length < 14; i++) { const l = near[i], f = 1 + l.f * (Math.sin(t * 9.1 + l.s) * 0.5 + Math.sin(t * 14.7 + l.s * 2) * 0.3 + Math.sin(t * 3.3 + l.s) * 0.4); Engine.addDynamicLight(l.p, l.c, l.i * f * (1 - sst(13, 17, l.d)), l.r); }
     }
   });
-  SDR.SetDressing = { height: (l, x, z) => H[l](x, z), stats() { let n = 0; State.staticBatches.forEach(b => { if (b.key.startsWith('set:')) n++; }); return { batches: n, lamps: lamps.length }; } };
+  SDR.SetDressing = { wetSupports, height: (l, x, z) => H[l](x, z), stats() { let n = 0; State.staticBatches.forEach(b => { if (b.key.startsWith('set:')) n++; }); return { batches: n, lamps: lamps.length }; } };
 })(window);
 
 /* ===== 09_gameplay_boss.js ===== */
@@ -41526,7 +41723,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
   const crystal=`<svg viewBox="0 0 15 23" width="15" height="23" aria-hidden="true"><path d="M7.5 1 14 10v3l-6.5 9L1 13v-3z" fill="currentColor" fill-opacity=".64" stroke="currentColor" stroke-width="1.2"/><path d="M7.5 1v21L5 10z" fill="#fff" opacity=".46"/><path d="M7.5 1 5 10l-4 3zM5 10l9 3-6.5 9z" fill="currentColor"/></svg>`;
   const launchScreen=`<section id="sdr-title-overlay" aria-labelledby="cc-title">
      <header class="cc-nav">
-      <div class="cc-mission">${crest}<div><span>Crown Works</span><small class="cc-byline">Super Dario  /  7.2  ·  ChetasLua</small></div></div>
+      <div class="cc-mission">${crest}<div><span>Crown Works</span><small class="cc-byline">Super Dario  /  7.3  ·  ChetasLua</small></div></div>
       <div class="cc-tools">
        <button id="cc-audio" aria-label="Sound on" title="Toggle sound">${SVG_SOUND_ON}</button>
        <button id="sdr-btn-title-lab" aria-label="Open Workshop" title="Open Workshop">${SVG_LAB} <span>Workshop</span><kbd>F2</kbd></button>
@@ -43032,7 +43229,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       /* 6. Live Workshop / Showcase Inspector Drawer (hidden by default) */
       '<aside id="sdr-lab-drawer" class="sdr-glass sdr-hidden" aria-label="Workshop">' +
         '<div class="sdr-lab-head">' +
-          '<span class="sdr-lab-title">Workshop <small class="cc-lab-version">7.2</small></span>' +
+          '<span class="sdr-lab-title">Workshop <small class="cc-lab-version">7.3</small></span>' +
           '<button class="sdr-lab-close" id="sdr-lab-close" aria-label="Close Workshop" title="Close (Esc)">&times;</button>' +
         '</div>' +
 
@@ -43093,7 +43290,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
             '<div class="sdr-tel-cell"><span class="sdr-tel-k">Particles</span><span class="sdr-tel-v" id="sdr-tel-parts">0</span></div>' +
           '</div>' +
         '</div>' +
-        '<details id="cc-colophon"><summary><span>V7.2</span>Credits &amp; rights</summary>' +
+        '<details id="cc-colophon"><summary><span>V7.3</span>Credits &amp; rights</summary>' +
           '<p>Super Dario: The Crown Conduit is an independent, noncommercial game by ChetasLua. No third-party affiliation or endorsement is claimed.</p>' +
           '<p>Procedural graphics, synthesized audio and embedded effects made with Sound. Checkpoints stay in this browser.</p>' +
           '<p>No third-party rights are granted. See LEGAL.md in the project repository for credits, privacy and rights requests.</p>' +
