@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <!--
-Super Dario — The Crown Conduit | v7.5 | independent, noncommercial project by ChetasLua.
+Super Dario — The Crown Conduit | v7.6 | independent, noncommercial project by ChetasLua.
 No affiliation, sponsorship, authorization or endorsement by any other rights holder
 is claimed. All third-party rights are reserved. Public access is not an open-source
 license or a grant of third-party rights. See LEGAL.md in the project repository.
@@ -5058,6 +5058,7 @@ uniform int uDebugView;
 uniform sampler2DShadow uFarCmp;    // 10: background, static things only
 uniform mat4 uFarVP;
 uniform vec4 uFarInfo;
+uniform vec2 uRigOrigin;
 uniform float uFrameN;              // turns the sample patterns, the temporal filter averages them
 uniform sampler2D uStainTex;        // 11: weathering by world position (lane 2), 8 m per tile
 uniform highp sampler2DArray uGroundAH; // 12: soil, trodden earth, leaf litter (lane 2)
@@ -5165,7 +5166,7 @@ float farShadow(vec3 P, vec3 N) {
   vec3 p = (uFarVP * vec4(P + N * uFarInfo.w * 1.5, 1.0)).xyz * 0.5 + 0.5;
   vec2 e = min(p.xy, 1.0 - p.xy);
   if (min(e.x, e.y) < 0.002 || p.z > 0.999) return 1.0;
-  float an = ign(gl_FragCoord.xy + uFrameN) * 6.2831853, r = uFarInfo.x * 1.5; vec2 o = vec2(cos(an), sin(an)) * r;
+  float an = ign(gl_FragCoord.xy - uRigOrigin + uFrameN) * 6.2831853, r = uFarInfo.x * 1.5; vec2 o = vec2(cos(an), sin(an)) * r;
   float l = texture(uFarCmp, vec3(p.xy + o, p.z - 0.0004)) + texture(uFarCmp, vec3(p.xy - o, p.z - 0.0004)) + texture(uFarCmp, vec3(p.xy + vec2(-o.y, o.x), p.z - 0.0004)) + texture(uFarCmp, vec3(p.xy + vec2(o.y, -o.x), p.z - 0.0004));
   return mix(1.0, l * 0.25, smoothstep(0.0, 0.04, min(e.x, e.y)));
 }
@@ -5178,7 +5179,7 @@ float sunShadow(vec3 P, vec3 N, float nl, bool cheap) {
   vec2 e = min(p.xy, 1.0 - p.xy); float edge = smoothstep(0.0, 0.03, min(e.x, e.y));
   if (edge < 0.01 || P.z < -11.0 || p.z > 0.999) return farShadow(P, N);
   int nb = cheap ? 2 : 4, nf = cheap ? 3 : 6;
-  float an = ign(gl_FragCoord.xy + uFrameN) * 6.2831853;
+  float an = ign(gl_FragCoord.xy - uRigOrigin + uFrameN) * 6.2831853;
   vec2 dir = vec2(cos(an), sin(an)), d0 = dir, asp = vec2(1.0, uShadowInfo.y);
   float minR = uShadowInfo.x * 1.1, searchR = max(uShadowInfo.z * 0.08, uShadowInfo.x * 3.0);
   float zb = 0.0, n = 0.0, bias = 0.0003, lit = 1.0, fb = float(nb), ff = float(nf);
@@ -5200,7 +5201,7 @@ vec2 skyOpen(vec3 P, vec3 N, bool cheap) {
   vec2 uv = c.xy * 0.5 + 0.5; float z = c.z * 0.5 + 0.5;
   vec2 e = min(uv, 1.0 - uv);
   if (min(e.x, e.y) < 0.002) return vec2(1.0);
-  float an = ign(gl_FragCoord.xy + 17.0 + uFrameN) * 6.2831853;
+  float an = ign(gl_FragCoord.xy - uRigOrigin + 17.0 + uFrameN) * 6.2831853;
   vec2 dir = vec2(cos(an), sin(an));
   float occ = 0.0, rain = 0.0;
   for (int i = 0; i < n; i++) {
@@ -5238,7 +5239,7 @@ void worldStain(vec3 wp, vec3 N, float amt, vec4 n2, inout vec3 alb, inout float
   rough = clamp(rough + amt * 0.05 * s.a, 0.05, 0.97);
 }
 float groundCover(vec3 wp, float up, float h, vec4 a, vec4 b, inout vec3 alb, inout vec3 wN, inout float rough, inout float ao) {
-  float path = smoothstep(1.5, 0.4, abs(wp.z)), dith = ign(gl_FragCoord.xy + uFrameN) - 0.5;
+  float path = smoothstep(1.5, 0.4, abs(wp.z)), dith = ign(gl_FragCoord.xy - uRigOrigin + uFrameN) - 0.5;
   vec3 w = vec3(0.45 + 0.4 * (1.0 - a.g), 0.38 + 0.42 * path + 0.3 * (a.r - 0.5), 0.30 + 1.1 * (b.g - 0.45) + 0.25 * (1.0 - path)) + dith * vec3(0.12, -0.12, 0.10);
   float L = w.x > w.y ? (w.x > w.z ? 0.0 : 2.0) : (w.y > w.z ? 1.0 : 2.0);
   vec4 c = texture(uGroundAH, vec3(wp.xz * (0.8 + 0.055 * L) + 0.21 * L, L));
@@ -5268,7 +5269,7 @@ Proj axisProj(int ax, vec3 P, vec3 dPx, vec3 dPy, vec3 az) {
 uniform vec2 uSense;
 uniform int uSubstrate;
 float readSubstrate(float rough,int style){
-  if(uSense.x<0. || any(greaterThan(abs(gl_FragCoord.xy-uSense),vec2(1.01))))return rough;
+  if(uSense.x<0. || any(greaterThan(abs(gl_FragCoord.xy-uRigOrigin-uSense),vec2(1.01))))return rough;
   int c=uSubstrate;
   if(style>=0){
     c=1;
@@ -7502,6 +7503,10 @@ void main() {
     const u = R._curU;
     if (R._instMat !== b.material) {
       R._instMat = b.material;
+      if(u._ox!==R._tileX||u._oy!==R._tileY){
+        u._ox=R._tileX;u._oy=R._tileY;
+        gl.uniform2f(u.uRigOrigin,u._ox,u._oy);
+      }
       R._bindMaterial(gl, u, mat);
     }
     setSway(gl, u, b);
@@ -7659,10 +7664,11 @@ void main() {
       for(const g of this.choice){
         let pixels=4*g.w*g.h;
         if(used>=budget||used>0&&cost+pixels>592000)continue;
-        g.on=true;cost+=pixels;used++;
+        g.on=true;cost+=pixels;g.ox=g.oy=0;this.choice[used++]=g;
         if(scene.settings.motionAA!==false)this.remember(layer,g);
         if(g.o===p)stat.heroSamples=4;else stat.otherSamples++;
       }
+      this.choice.length=used;
       if(!used)return;
       stat.shadedTexels=cost;
       stat.poseMatrices=layer.count;
@@ -7675,48 +7681,70 @@ void main() {
       list.length=n;
     },
     shade(gl,R,rq,layer){
-      if(!this.choice.length)return;
+      const tiles=this.choice,n=tiles.length;
+      if(!n)return;
       const rb=SDR.RenderBatches,program=R._inset,u=program.u;
-      for(const g of this.choice){
-        if(!g.on)continue;
-        const x=g.x,y=g.y,w=g.w,h=g.h;
-        // Store only the rectangle being refined in the existing refraction
-        // targets. Depth-aware resolve keeps occluding railings and grass.
+      // Share one trip out of the HDR pass for a pair of actors. A fist
+      // crossing another actor's silhouette must still see its resolved
+      // depth, so overlapping rectangles always take the sequential path.
+      const a=tiles[0],b=tiles[1];
+      let batch=1;
+      if(n===2&&(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y)){
+        if(a.w+b.w<=Math.min(layer.w,layer.side)){b.ox=a.w;batch=2}
+        else if(a.h+b.h<=Math.min(layer.h,layer.side)){b.oy=a.h;batch=2}
+      }
+      for(let start=0;start<n;start+=batch){
+        const end=start+batch;
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER,layer.world);
         gl.readBuffer(gl.COLOR_ATTACHMENT0);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,layer.copy);
-        gl.blitFramebuffer(x,y,x+w,y+h,0,0,w,h,gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT,gl.NEAREST);
-        gl.bindFramebuffer(gl.FRAMEBUFFER,layer.hi);
-        gl.viewport(-2*x,-2*y,2*layer.w,2*layer.h);
-        gl.enable(gl.SCISSOR_TEST);gl.scissor(0,0,w*2,h*2);
-        gl.depthMask(true);gl.depthFunc(gl.LESS);gl.enable(gl.DEPTH_TEST);
-        gl.clearDepth(1.);gl.clear(gl.DEPTH_BUFFER_BIT);
-        rb.fill(gl,'hero',g.items);
-        if(R.prepass){
-          gl.colorMask(false,false,false,false);
-          gl.useProgram(R._shadowProg);gl.enable(gl.POLYGON_OFFSET_FILL);
-          gl.polygonOffset(.035,2);
-          rb.drawDepth(gl,'hero',bindInstShadow,R);
-          gl.disable(gl.POLYGON_OFFSET_FILL);gl.colorMask(true,true,true,true);
+        for(let i=start;i<end;i++){
+          const {x,y,w,h,ox,oy}=tiles[i];
+          gl.blitFramebuffer(x,y,x+w,y+h,ox,oy,ox+w,oy+h,gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT,gl.NEAREST);
         }
-        gl.depthFunc(gl.LEQUAL);gl.useProgram(R._pbrProg);
-        R._curU=R._pbrU;R._instMat=null;R._far=R._glass=false;
-        R._lastStats.opaqueDraws+=rb.drawRuns(gl,'hero',bindInstMain,R);
+        gl.bindFramebuffer(gl.FRAMEBUFFER,layer.hi);
+        gl.depthMask(true);gl.enable(gl.DEPTH_TEST);
+        // No previous samples survive between batches. Cleared depth masks
+        // unused texels in both attachments, including the spaces between rigs.
+        gl.clearDepth(1.);gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.SCISSOR_TEST);
+        for(let i=start;i<end;i++){
+          const g=tiles[i],dx=g.ox*2,dy=g.oy*2;
+          gl.viewport(dx-2*g.x,dy-2*g.y,2*layer.w,2*layer.h);
+          gl.scissor(dx,dy,2*g.w,2*g.h);
+          gl.depthFunc(gl.LESS);
+          rb.fill(gl,'hero',g.items);
+          if(R.prepass){
+            gl.colorMask(false,false,false,false);
+            gl.useProgram(R._shadowProg);gl.enable(gl.POLYGON_OFFSET_FILL);
+            gl.polygonOffset(.035,2);
+            rb.drawDepth(gl,'hero',bindInstShadow,R);
+            gl.disable(gl.POLYGON_OFFSET_FILL);gl.colorMask(true,true,true,true);
+          }
+          gl.depthFunc(gl.LEQUAL);gl.useProgram(R._pbrProg);
+          R._tileX=dx;R._tileY=dy;
+          R._curU=R._pbrU;R._instMat=null;R._far=R._glass=false;
+          R._lastStats.opaqueDraws+=rb.drawRuns(gl,'hero',bindInstMain,R);
+          R._tileX=R._tileY=0;
+        }
         gl.bindFramebuffer(gl.FRAMEBUFFER,layer.world);
-        gl.disable(gl.SCISSOR_TEST);gl.viewport(x,y,w,h);
-        gl.useProgram(program.p);
-        gl.depthFunc(gl.ALWAYS);gl.uniform2i(u.uTile,x,y);
+        gl.disable(gl.SCISSOR_TEST);gl.useProgram(program.p);gl.depthFunc(gl.ALWAYS);
         for(let i=0;i<5;i++){
           gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,layer.read[i]);
           gl.uniform1i(layer.units[i],i)
         }
-        gl.bindVertexArray(R._skyVao);gl.drawArrays(gl.TRIANGLES,0,3);gl.bindVertexArray(null);
-        SDR.State.metrics.drawCalls++;SDR.State.metrics.triangles++;
+        gl.bindVertexArray(R._skyVao);
+        for(let i=start;i<end;i++){
+          const g=tiles[i];
+          gl.viewport(g.x,g.y,g.w,g.h);gl.uniform2i(u.uTile,g.x-g.ox,g.y-g.oy);
+          gl.drawArrays(gl.TRIANGLES,0,3);
+          SDR.State.metrics.drawCalls++;SDR.State.metrics.triangles++;
+          for(let it of g.items)rq.opaque.push(it);
+          g.items.length=0;
+        }
+        gl.bindVertexArray(null);
         for(let i=0;i<5;i++){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,null)}
-        // Units 5..12, shadow samplers and probes survived the resolve.
         R._bindDetailTextures(gl);
-        for(let it of g.items)rq.opaque.push(it);
-        g.items.length=0;
       }
       gl.depthFunc(gl.LESS);
       gl.viewport(0,0,layer.w,layer.h);
@@ -7727,6 +7755,7 @@ void main() {
     ready: false,
     shaderErrors: [],
     shadowSize: 2048,
+    _tileX:0, _tileY:0,
     prepass: true,
     leafDepth: true,
     directAlpha: true,      // oColor.a = share of direct light, oGbuf = normal, roughness, gloss
@@ -7823,7 +7852,7 @@ void main() {
       this._skyU = getUniformLocations(gl, this._skyProg, sky.concat(['uInvViewProj', 'uDebugView', 'uCamX', 'uEnvPass']));
       const names = sky.concat([
         'uModel', 'uNormalMat', 'uViewProj', 'uView', 'uLightViewProj', 'uSkyVisVP', 'uUvScale', 'uTriWorld', 'uTriplanar',
-        'uAlbedoTex', 'uNormalHeightTex', 'uOrmSssTex', 'uMicroDetailTex', 'uShadowMap', 'uEnvCube', 'uIrrCube', 'uSkyVis', 'uShadowCmp', 'uFarCmp', 'uFarVP', 'uFarInfo', 'uFrameN', 'uKind', 'uStainTex', 'uGroundAH', 'uWorldMix',
+        'uAlbedoTex', 'uNormalHeightTex', 'uOrmSssTex', 'uMicroDetailTex', 'uShadowMap', 'uEnvCube', 'uIrrCube', 'uSkyVis', 'uShadowCmp', 'uFarCmp', 'uFarVP', 'uFarInfo', 'uRigOrigin', 'uFrameN', 'uKind', 'uStainTex', 'uGroundAH', 'uWorldMix',
         'uCameraPos', 'uCameraNearFar', 'uFogDensity', 'uFogStart', 'uSkyFill', 'uGlobalWetness', 'uRainIntensity', 'uAshIntensity',
         'uPomEnabled', 'uSssEnabled', 'uDebugView', 'uShadowInfo', 'uLightCount', 'uLightPosRad', 'uLightColorInt', 'uLightGain', 'uLavaN', 'uLava',
         'uBaseColor', 'uColorTint', 'uPomScale', 'uSssStrength', 'uSssColor', 'uThin', 'uPorosity', 'uMossAffinity', 'uSootAffinity',
@@ -9891,12 +9920,25 @@ void main(){
     const lift=b.phase===3?16.8:b.phase===2?15.6:14.5;
     const slam=b.state==='leap'?max(0,b.y-floor)+Math.pow(max(0,b.vy||0),2)/62.:charge*lift*lift/62.;
     const top=p.y-floor+1.42+.31*(SDR.State.powerState?1:0)+Math.pow(max(p.vy,0),2)/(2*SDR.Kinetics.riseG);
-    const up=max(5.23,top,3.86+slam);
-    const base=steady?10.9:9.42;
+    // The rig opens to include the hoists *before* release. Ease in
+    // on the broken plate between rounds, never during a takeoff. No
+    // cut, shake, roll or axis flip while the player still has control.
+    const u=b.temper,hoists=b.state==='rain_ready'||b.state==='rain';
+    const pose=escape||steady||!u||!p.grounded||abs(p.vx)>3.21?0:
+      b.state==='roar'&&b.phase>1?1.-M.smoothstep(.722,1.23,u.at):
+      b.state==='ram_ready'?.324*(1.-M.smoothstep(.361,.84,u.at)):
+      b.state==='stunned'&&b.stateTimer>.536?.329:0;
+    const ease=glide(R,'bridgeDetail',pose*(1.-short)*(1.-portrait),9.41,dt,snap);
+    const punch=steady?0:ease;
+    const up=max(5.23,top,3.86+slam,hoists?6.176:0);
+    const base=steady?10.9:9.42-1.086*punch;
     const field=max(base+.92*short,up/(.625-.083*short));
     const space=abs(px-bx);
-    const separation=(space+1.03)/(.675+.098*portrait);
-    const minWidth=(steady?18.3:15.1)-2.47*portrait;
+    const flight=escape&&b.overRail?
+      (b.impactTime>0?1.-M.smoothstep(.191,.842,b.finalClock-b.impactTime):1.):0;
+    const runOut=max(0,Math.sign(px-bx)*p.vx)*flight;
+    const separation=(space+1.18+.218*runOut)/(.661+.095*portrait);
+    const minWidth=(steady?18.3:15.1-1.665*punch)-2.47*portrait;
     const wide=min(53.,max(minWidth,separation)/asp);
     const goal=max(field,wide);
     if(snap)R.arenaSize=goal;
@@ -9907,8 +9949,12 @@ void main(){
     const heroHalf=width*(.328+.054*portrait);
     const approach=M.smoothstep(106.,116.,px);
     const target=(px+bx)*.5;
-    const show=approach*M.clamp(far-target-width*.248,0,3.03);
-    const ideal=target+show+.068*M.clamp(p.vx,-10.6,10.6);
+    // Look to the exit only with space to spare. A long-range final
+    // hit shouldn't put the defeated actor outside the title-safe area.
+    const spare=max(0,width*.352-space*.5-.548);
+    const show=approach*M.clamp(far-target-width*.248,0,min(spare,3.03))*(1.-flight);
+    const ideal=target+show*(1.-punch)+(.068-.044*flight)*M.clamp(p.vx,-10.6,10.6)
+      +punch*M.clamp((bx-px)*.086,-.432,.432);
     const guide=M.clamp(ideal,px-heroHalf,px+heroHalf);
     const x=glide(R,'bridgePan',guide,10.,dt,snap);
     const reveal=escape?M.smoothstep(.07,.74,b.finalClock||0):0;
@@ -9916,7 +9962,7 @@ void main(){
     const aimY=max(offset*h,min(h*(.337-.056*short),up-h*(.295-.053*short)));
     const y=glide(R,'bridgeBoom',floor+aimY-reveal*(steady?.32:1.13),9.,dt,snap);
     const fov=39.8*Math.PI/180,dist=h/(2*tan(.5*fov));
-    const angle=-.117,pitch=.217,boom=dist*cos(pitch);
+    const angle=-.117-.048*punch,pitch=.217-.052*punch,boom=dist*cos(pitch);
     return {tx:x,ty:y,tz:0,cx:x+sin(angle)*boom,cy:y+dist*sin(pitch),cz:cos(angle)*boom,fov};
   }
 
@@ -10145,7 +10191,10 @@ void main(){
     } else if(locked){
       // Leave control with the player during a collapse. At the end of the
       // bridge shot both rails have been integrated over the same timeline.
-      const mix=onExit?M.smoothstep(.719,2.18,endTime):0;
+      // Follow the actual impact, not a fixed interval from the last
+      // hit. A finisher in the air has farther to travel to the melt.
+      const takeoff=boss?.overRail?(boss.impactTime>0?Math.min(1.318,boss.impactTime+.074):1.318):.719;
+      const mix=onExit?M.smoothstep(takeoff,2.224,endTime):0;
       const axis=k=>mix?M.lerp(locked[k],shot[k],mix):locked[k];
       tx=axis('tx');ty=axis('ty');tz=axis('tz');
       cx=axis('cx');cy=axis('cy');cz=axis('cz');fov=locked.fov;
@@ -13950,7 +13999,8 @@ function track(o){
   if(o===State.player||o.exhibit&&o.type==='hero'){
    Object.assign(s,{carry:0,pump:0,follow:0,press:0,stepDrive:0,recoil:0,gather:0,heave:0,bootGrip:0,free:0,reach7:0,rimX:0,rimY:0})
   }
-  if(o!==State.player&&o!==State.boss)Object.assign(s,pawChannels);
+  if(o===State.boss||o.exhibit&&o.type==='krag')Object.assign(s,joints76);
+  else if(o!==State.player)Object.assign(s,pawChannels);
   r={src:{...s},dst:s,pose:{...s},x:o.x,y:o.y,z:o.z||0,lastY:0,landV:0,ground:o.grounded,shoot:0,lastState:o.state};
   anim.set(o,r)
  }
@@ -14295,6 +14345,193 @@ function stepContacts(o,r,w,dt,g,speed,face,imminent){
  r.striding=walking;r.size=size;
 }
 
+// Krag • every cue is played by the same joints that do the work.
+// A pose has no wall clock or random draws. The centre of pressure leads
+// his shoulders; floating metal, mandible and mane arrive a beat later.
+const joints76={
+ hold76:0,run76:0,brake76:0,rake76:0,tread76:0,haul76:0,jerk76:0,
+ clasp76:0,cast76:0,hit76:0,smack76:0,cold76:0,armor76:0,guard76:0,flue76:0,
+ twist76:0,load76:0,cage76:0,burst76:0,air76:0,rage76:0,eye76:0,
+ ax76:0,az76:0,ay76:0,ar76:0,ap76:0,bx76:0,bz76:0,by76:0,br76:0,bp76:0
+};
+function carryForge(o,w){
+ const hp=clamp(o.hp??12,0,12),d=1.-hp/12;
+ return w.yaw*(.766-.231*w.roar+.128*w.reach+.087*w.walk*(1-w.leap)-
+   .091*w.choke+.057*w.pound+.191*w.run76+.106*w.tread76)
+   +.032*d*(1-w.stun)*(1-w.dead)*sin(w.impeller7*.7464)+
+   .06*d*w.walk*(1-w.leap)*sin(w.phase*TAU+.44)
+}
+const shoe76=[['ax76','ay76','az76','ar76','ap76'],['bx76','by76','bz76','br76','bp76']];
+function placeForge(o,r,w,h,dist){
+ const scene=o.exhibit,dyn=o.active&&!o.defeated&&(scene||o.temper)&&!(State.mode==='boss_intro'&&!scene);
+ const turning=Math.abs(r.turnV||0),face=o.facing||-1;
+ if(!dyn){
+   r.ankles76=null;w.hold76=damp(w.hold76,0,17,h);
+   w.phase+=dist*(o.grounded||o.vy>8?.572:0);
+   return
+ }
+ // On the turntable the ground moves under the actor; in the arena the
+ // same two anchors stay in world space, independent of facing or speed.
+ const origin=o.x+o.w*.5,cz=o.z||0,dx=scene?o.vx*h:origin-(r.x+o.w*.5);
+ const walk=abs(o.vx),charging=o.state==='ram',halt=o.state==='skid';
+ const velocity=clamp(.714*o.vx+.286*dx/h,-10.38,10.38);
+ const ground=o.grounded&&o.state!=='leap',heel=o.state==='stamp_ready',angle=carryForge(o,w);
+ const c=cos(angle),s=sin(angle),leap=clamp(w.leap*(1.-smooth(-6.3,-14.1,o.vy)));
+ let t=r.ankles76;
+ if(!t||abs(dx)>1.47){
+   t=r.ankles76={feet:[{},{}],first:true,lead:face<0?0:1,gait:0,thud:0};
+   w.hold76=0
+ }
+ t.thud=max(0,t.thud-h);
+ // A running change shortens the support interval without sliding a
+ // planted foot. The brief overlap puts both boots off the deck.
+ let swing=0,far=-1,urgent=.0;
+ for(let j=0;j<2;j++){
+   const f=t.feet[j],i=j*2-1,lead=face===i;
+   const out=i*(.514+.047*w.load+.05*w.run76);
+   const reach=i*.178-.061*w.load+.028*lead+.119*(lead?1:-1)*w.brake76;
+   f.tx=origin+out*c+reach*s+(lead?-.147:.109)*face*w.rake76;
+   f.tz=cz-out*s+reach*c;
+   f.tr=angle+.29*i-.143*w.run76*i;
+   if(t.first){
+     // Inherit both soles from the last frame of the arrival. Begin
+     // with the pads at rest rather than blending in two moving targets.
+     const before=r.src,old=carryForge(o,before),ox=i*(.508+.051*before.load),oz=.212*i-.076*before.load;
+     f.x=scene?f.tx:origin-dx+ox*cos(old)+oz*sin(old);
+     f.z=scene?f.tz:cz-ox*sin(old)+oz*cos(old);
+     f.yaw=scene?f.tr:old+.291*i;f.h=f.roll=f.duration=f.time=0;f.plant=true
+   }
+   if(scene){f.x-=dx;if(!f.plant){f.x0-=dx;f.xt-=dx}}
+   if(f.plant)f.held=(f.held||0)+h;
+   else{swing=max(swing,1.-f.time/f.duration);f.held=0}
+   const shift=hypot(f.x-f.tx,f.z-f.tz),diff=abs(f.yaw-f.tr);
+   let need=max(shift,abs(f.tx-f.x+velocity*(charging?.077:.096))*.924,diff*.526);
+   if(heel||!ground||halt||f.high||!f.plant||f.held<(charging?.049:.054))continue;
+   if(need+(.031*(j===t.lead))>urgent){urgent=need;far=j}
+ }
+ const limit=walk>1.146?.256:walk>.14?.115:turning>.73?.19:.222;
+ const stride=charging?mix(.146,.127,smooth(2.,8.22,walk)):mix(.283,.121,smooth(1.61,9.41,walk));
+ if(far>=0&&urgent>limit&&swing<(charging?.536:walk>1.03?.089:.015)){
+   const f=t.feet[far];
+   f.plant=false;f.time=0;f.held=0;
+   f.duration=turning>2.61?min(.179,stride):walk<1.37?.191:stride;
+   f.x0=f.x;f.z0=f.z;f.r0=f.yaw;f.h0=f.h;f.p0=f.roll;
+   f.r1=f.tr;f.xt=f.tx+velocity*f.duration*(charging?1.239:1.546);f.zt=f.tz;
+   f.power=clamp(walk*.247+.195*turning,.376,1.23);
+   t.lead=1-far
+ }
+ let lean=0;
+ for(let j=0;j<2;j++){
+   const f=t.feet[j],i=j*2-1,lead=face===i;
+   const keys=shoe76[j];
+   if(!ground){
+     f.x=damp(f.x,f.tx+face*((lead?.367:-.236)*leap+.09*o.vy/15),23.96,h);
+     f.z=damp(f.z,f.tz,21.2,h);f.yaw=damp(f.yaw,f.tr,17.3,h);
+     f.h=damp(f.h,(lead?.503:.254)*leap,21,h);
+     f.roll=damp(f.roll,leap*(lead?-.239:.417),22,h);
+     f.plant=true;f.air=true;f.high=false;f.held=0
+   }else if(heel&&lead){
+     if(!f.high){f.high=true;f.heelX=f.x;f.heelZ=f.z;f.highYaw=f.yaw}
+     const q=o.temper?.at||0;
+     const load=smooth(.027,.447,q);
+     const hammer=smooth(.167,.0,o.stateTimer);
+     f.plant=false;f.held=0;f.time=0;f.duration=.25;
+     f.h=max(.001,.658*load*(1.-hammer*hammer));
+     f.x=mix(f.heelX,origin+face*(.723-.141*hammer),load);
+     f.z=mix(f.heelZ,cz-.264,load);f.yaw=mix(f.highYaw,face*1.238,load);
+     f.roll=-.32*load+.396*hammer
+   }else if(f.high||f.air){
+     f.high=f.air=false;f.h=f.roll=f.held=0;
+     f.plant=true
+   }else if(halt){
+     // The slide has a limit. The leading heel catches before the trailing
+     // boot and neither is teleported when the skid comes to rest.
+     f.x=damp(f.x,f.tx+face*(lead?.274:-.236),19.7,h);
+     f.z=damp(f.z,f.tz,17.6,h);f.yaw=damp(f.yaw,f.tr,17,h);
+     f.h=damp(f.h,0,27,h);f.roll=damp(f.roll,lead?-.139:.174,22,h);
+     f.plant=true;f.held=0;f.slid=true
+   }else if(!f.plant){
+     f.time+=h;
+     const q=clamp(f.time/f.duration),k=smooth(.0,1.,q),arc=sin(PI*q);
+     if(q<.866){
+       // Predict the centre at touchdown plus half the following stance.
+       // Re-plan in swing, never while the sole is bearing weight.
+       const extra=clamp(velocity*f.duration*(charging?.229:.543),-.431,.431);
+       f.xt=f.tx+velocity*max(0,f.duration-f.time)+extra;
+       f.zt=f.tz;f.r1=f.tr
+     }
+     f.x=mix(f.x0,f.xt,k);f.z=mix(f.z0,f.zt,k)-arc*.047*i*face;
+     f.yaw=mix(f.r0,f.r1,k);f.roll=f.p0*(1.-k)+arc*(.43-q*.773)*f.power;
+     f.h=f.h0*(1.-k)+arc*arc*.251*f.power;
+     if(q>=1){
+       f.plant=true;f.held=0;f.h=f.roll=0;f.slid=false;
+       if(!scene&&t.thud<=0&&walk>1.092){
+         const pos=[f.x,o.y+.024,f.z];
+         SDR.Events.emit('vault:stride',{pos,heavy:true});
+         t.thud=.096;
+         const wet=City.wetAt(f.x,o.y,f.z,.192);
+         if(wet>.126)SDR.Physics.spawnBurst('puddle_splash',pos,6,{speed:2.34,scale:.713});
+         if(charging||wet>.126)City.sound(wet>.126?'wet':'iron',pos,charging?.25:.189,wet>.126?.872:.694+.033*i,{gap:.093});
+         const beam=bridgePanel(f.x);
+         if(beam)beam.bendV=(beam.bendV||0)-min(.413,.149+.031*walk)
+       }
+     }
+   }else if(f.slid){
+     f.roll=damp(f.roll,0,26,h);f.h=damp(f.h,0,29,h);
+     if(abs(f.roll)<.001){f.roll=f.h=0;f.slid=false}
+   }
+   w[keys[0]]=f.x-origin;w[keys[1]]=f.h;w[keys[2]]=f.z-cz;w[keys[3]]=f.yaw;w[keys[4]]=f.roll;
+   lean-=i*f.h
+ }
+ w.hold76=1;
+ w.load76=damp(w.load76,clamp(lean*(charging?.891:2.16),-1.,1.),18,h);
+ w.phase+=ground?dist/(1.762+.793*smooth(3.5,10.2,walk)):0;
+ t.first=false
+}
+function forgeStep(o,r,w,dt,dx){
+ const u=o.temper,s=o.state,progress=clamp((u?.at||0)/max(.018,u?.span||1));
+ const ready=s==='ram_ready',ram=s==='ram',catching=s==='skid',heel=s==='stamp_ready',rain=s==='rain_ready';
+ const y=o.facing||-1,up=rain?smooth(.023,.523,progress)*(1.-smooth(.729,.992,progress)):0;
+ const grab=rain?smooth(.789,.979,progress):s==='rain'?1.-smooth(.126,.714,u?.at||0):0;
+ const snapOff=!!o.overRail&&s==='stagger';
+ const guard=u?.plate>0&&s!=='stunned'&&s!=='hurt'?1:0;
+ const spring=(k,a,f=19,z=.81)=>w[k]=clamp(swayJoint(r,k+'Rate',w[k],a,f,z,dt),-.238,1.178);
+ const cold=max(clamp((o.chill75||0)*.612)*.67,u?.steam||0);
+ const bracing=ready?smooth(.046,.693,progress):ram?1:catching?.683*(1.-progress):0;
+ const kick=heel?smooth(.081,.693,progress)*(1.-smooth(.864,1.,progress)):0;
+ spring('run76',bracing,ready?23:27,.817);
+ spring('brake76',catching?smooth(0,.21,progress)*(1.-smooth(.472,1,progress)):0,29,.674);
+ spring('rake76',ready?smooth(.021,.466,progress)*(1.-smooth(.821,1.,progress)):0,24,.713);
+ spring('tread76',kick,27,.766);
+ spring('haul76',up,21,.866);
+ spring('jerk76',grab,26,.744);
+ spring('hit76',u?.hurt||0,26,.581);
+ spring('smack76',u?.impact||0,32,.681);
+ spring('cold76',cold,17,.753);
+ spring('guard76',guard*(1.-.78*up)*(1.-.56*bracing)*(1.-.63*w.leap),21,.886);
+ spring('armor76',u?.quiver||0,32,.532);
+ spring('flue76',snapOff?1:(u?.pulse||0)+(u?.anger||0)*.469,32,.648);
+ spring('cage76',max(u?.force||0,u?.crash||0,.73*grab,.92*w.kick),19,.49);
+ spring('rage76',u?.anger||0,15,.64);
+ // A broken shoulder braces inward first; the exposed furnace folds
+ // him double. Both beats start under load, before pressure vents.
+ const recoil=s==='roar'&&u&&o.phase>1?u.at:-1;
+ const late=o.phase===3?.11:0;
+ const resist=smooth(.0,.162,recoil)*(1.-smooth(.215+late,.456+late,recoil));
+ const fling=smooth(.309+late,.52+late,recoil)*(1.-smooth(.686+late,1.193+late,recoil));
+ spring('clasp76',snapOff?.817:resist,25,.79);
+ spring('cast76',fling,22,.696);
+ spring('burst76',max(u?.heat||0,.79*bracing,.69*up),13,.801);
+ spring('air76',s==='leap'?smooth(14,-3,o.vy)*(1.-smooth(-7,-15,o.vy)):0,24,.731);
+ let twist=(-.236*w.clasp76+.156*w.cast76)*(o.phase===2?1:-1)+(.24*up-.391*grab+.12*kick+.162*bracing-.168*w.brake76)*y;
+ twist+=(u?.tilt||0)*.089*w.hit76-.161*y*w.guard76;
+ w.twist76=clamp(swayJoint(r,'forgeTwist',w.twist76,twist,22,.713,dt),-.51,.51);
+ const lane=u?.lock?u.z:u?.pz||0;
+ w.eye76=damp(w.eye76,clamp(-lane*y*.19,-.263,.263),9.256,dt);
+ w.impeller7+=dt*max(0,4.21*w.burst76+4.02*w.rage76+2.22*w.flue76)*(1.-.873*w.cold76);
+ if(!o.exhibit&&o.temper&&o.state==='leap')w.walk=damp(w.walk,0,27,dt);
+ placeForge(o,r,w,dt,dx)
+}
 function motionStep(o,dt,type){
  let r=track(o),w=r.dst,x=o.x,face=o.facing===-1?-1:1;
  let state=o.state||o.animState||'',speed=hypot(o.vx||0,o.vz||0),g=o.grounded,vy=o.vy||0;
@@ -14390,6 +14627,11 @@ function motionStep(o,dt,type){
    const m=o.mind,dx=m.focusX-o.x-o.w*.5,dz=m.focusZ-(o.z||0);
    attention=m.intent==='work'?.34:m.action==='turn'?.739:.984;
    aim=clamp(atan2(o.y+o.h*.73-m.focusY,max(.54,hypot(dx,dz))),-.574,.438)*attention
+  }else if(type===3&&o.temper?.lock){
+   const u=o.temper,dx=u.x-o.x-.5*o.w;
+   const height=u.plan==='breath'?(u.breath[u.lastShot]?.h||.811):u.plan==='rain'?4.6:1.04;
+   attention=.936;
+   aim=clamp(atan2(o.h*.771-height,max(1.1,abs(dx))),-.472,.391)
   }else if(!o.exhibit&&p&&p!==o&&!p.dead){
    let dx=(p.x+.5*p.w-x-.5*o.w),h=(p.y+p.h*.69)-(o.y+o.h*.78);
    attention=(1-smooth(3.,8.8,abs(dx)))*smooth(-.28,.6,dx*face);
@@ -14528,7 +14770,7 @@ function motionStep(o,dt,type){
   let intro=under&&!o.rematch,openAt=intro?smooth(1.222,1.78,clock)*(1.-smooth(2.86,3.61,clock)):call?1:0;
   if(o.exhibit&&call){let q=Stage.elapsed%3.86;openAt=smooth(.116,.664,q)*(1.-smooth(2.639,3.76,q))}
   let preload=intro?smooth(.19,.409,clock)*(1.-smooth(.49,.862,clock)):0;
-  let low=hang?.855:spool?.091+.951*smooth(.01,.86,dip)-.347*smooth(.893,1,dip):state==='slam'?1:preload;
+  let low=hang?.855:spool?.091+.951*smooth(.01,.86,dip)-.347*smooth(.893,1,dip):state==='slam'?1:lift?.545*smooth(-8.,-14.4,vy):preload;
   w.filmTime=clock;
   w.brace=damp(w.brace,dip,17.38,dt);
   w.gape=damp(w.gape,openAt*(o.steam75>0?.674:1),12.42,dt);
@@ -14541,7 +14783,9 @@ function motionStep(o,dt,type){
   const distress=1.-clamp((o.hp??12)/12);
   w.impeller7+=(1.347+distress*5.6+.6*w.heat+3.87*w.blast+2.223*w.rear)*dt*(1.-.84*w.stun)*(1.-w.dead);
   w.impeller7%=TAU*320;
-  w.slam=damp(w.slam,state==='slam'?1:0,24,dt);
+  // Start the downstroke before contact. Knee load and the late
+  // mantle impact are separate; the wrists do not snap a metre in one tick.
+  w.slam=damp(w.slam,state==='slam'?1:lift?.39*smooth(-8.1,-14.1,vy):0,18,dt);
   w.roar=damp(w.roar,call?openAt:0,9.772,dt);
   w.heat=damp(w.heat,max(0,(o.phase-1)*.45-(o.chill75>0?.426:0)),4,dt);
   w.load=damp(w.load,low,16,dt);
@@ -14552,13 +14796,13 @@ function motionStep(o,dt,type){
   r.kickV=(r.kickV||0)+(-w.kick*586-(r.kickV||0)*27.6)*dt;
   w.kick=clamp(w.kick+r.kickV*dt,-.36,1.1);
   w.wince=damp(w.wince,state==='hurt'||o.hurtCooldown>.13?1:0,15,dt);
-  w.leap=damp(w.leap,lift?1:0,15,dt);
+  // Load the wrists in the last 110 ms of compression. The
+  // launch velocity then leads the reach, instead of a double snap.
+  const throwPrep=spool?.18*smooth(.878,1.,dip):0;
+  w.leap=damp(w.leap,lift?1.-.864*smooth(-4.781,-12.6,vy):throwPrep,lift?11.84:11.,dt);
   w.dead=damp(w.dead,o.defeated?(state==='stagger'?.46:1):0,7,dt);
-  if(o.overRail)w.tumble=min(1.68,o.releaseTime||0);
-  let lastStep=floor(w.phase*2.);
-  w.phase+=dx*(g||vy>8?.572:0);
-  if(lastStep<floor(w.phase*2.)&&g&&o.active&&!o.defeated&&!o.exhibit&&speed>.812)
-    SDR.Events.emit('vault:stride',{pos:[o.x+o.w*.5,o.y,o.z||0],heavy:true});
+  if(o.overRail)w.tumble=clamp((o.releaseTime||0)-(o.fallDelay||0),0,1.68);
+  forgeStep(o,r,w,dt,dx);
  }else{
   let target=state.startsWith('shell')?1:0;
   w.shell=clamp(swayJoint(r,'tuckV',w.shell,target,target?22.6:18.6,.829,dt));
@@ -15885,10 +16129,17 @@ Mesh.drawBoss=(o)=>{
  // A heavy landing travels from the feet through the body to the hinged
  // armour. Breath recoil reaches the mantle a little after the jaws.
  let sink=w.land,plate=w.bend,tilt=w.thrust*f,loadFoot=w.sway;
+ const rush=w.run76,brake=w.brake76,stamp=w.tread76,haul=w.haul76,jerk=w.jerk76;
+ const shell=w.guard76,clang=w.armor76,rebound=w.cage76,fresh=w.cold76,hurt=w.hit76;
+ const pull=w.rake76,twist=w.twist76,shock=w.smack76,burst=w.flue76;
+ const flinch=w.clasp76,spread=w.cast76,low=o.phase===3;
  let yaw=f*(.766-.231*roar+.128*w.reach+.087*walk-.091*choke+.057*fling+stagger+.329*across+.246*sear);
  let hip=1.003+.029*breath+.082*walk*sq(sin(ph))-.286*load-.15*impact-.138*sink-.037*loadFoot+.087*w.reach+.116*l-.122*choke-.091*press+.053*inhale;
  hip-=.053*abs(hobble)+.049*hush+.036*stagger7*walk;
  yaw+=.032*stagger7*sin(pump7*3.11)+.06*hobble;
+ yaw+=f*(.191*rush+.106*stamp);
+ hip+=.067*stamp+.116*haul-.242*rush-.186*brake-.128*jerk-.079*shell-.052*shock+.078*w.air76-(low?.324:.182)*flinch+.104*spread;
+ hip=max(.378,hip);
  const overturn=w.tumble;
  let base=overturn>0?
    mat(T(cx,o.y+1.37,cz),RX(-1.687*overturn),RY(yaw+.733*overturn),RZ(-.226*d),T(0,-1.37,0),S(o.h/3.6)):
@@ -15896,25 +16147,32 @@ Mesh.drawBoss=(o)=>{
  let lean=.184+.033*breath-.184*roar+.181*load+.138*impact-.217*w.wince-.13*wind+.071*walk+.091*blast-.055*nozzle-.061*pulse-(o.overRail?.328:.686)*d;
  lean+=.11*sink+.091*tilt-.032*loadFoot+.113*press-.155*breathBack+.174*choke-.088*arrival-.116*inhale+.084*bark;
  lean+=stagger7*(.056+.024*sin(t*6.737))+.041*hobble;
- let torso=mat(base,T(.066*walk*cos(ph-.32)+.082*f*press-.058*f*choke,hip,-.076*load-.035*sink),RZ(.041*roll-.128*w.wince),RY(.133*walk*cos(ph+.33)+.026*sin(t*3.44)+.135*w.turn-.124*f*press),RX(lean),S(1.+.018*breath+.033*w.rear,1.+.008*breath,1.+.027*breath+.029*w.rear));
+ lean+=.593*rush-.188*pull-.339*brake-.121*stamp-.469*haul+.31*jerk+.063*shell-.164*clang-.113*hurt+.075*shock+.092*fresh-.086*w.rage76+(low?.489:.264)*flinch-.193*spread;
+ lean=clamp(lean,-.88,1.057);
+ let torso=mat(base,T(.066*walk*cos(ph-.32)+.082*f*press-.058*f*choke+.117*w.load76,
+     hip,-.076*load-.035*sink-.288*rush-.069*stamp-.087*pull-.101*jerk),
+     RZ(.041*roll-.128*w.wince-.11*w.load76-.145*twist+.062*rebound),
+     RY(.133*walk*cos(ph+.33)+.026*sin(t*3.44)+.135*w.turn-.124*f*press+twist),RX(lean),S(1.+.018*breath+.033*w.rear,1.+.008*breath,1.+.027*breath+.029*w.rear));
  let strain=.036*breath+.046*walk*cos(ph*2.)+.047*w.swallow-.063*w.choke;
  let bPitch=.311*sear-.089*across-lean*.69+.034*cos(t*3.28)+.158*hush-(.082+.103*sin(t*6.03))*roar-.228*w.wince+.103*l+.132*impact-.178*(w.reach-blast)-.108*nozzle-.041*pulse;
  bPitch+=.086*plate-.056*tilt+.48*w.aim*(1-hush)*(1-d)*(1-blast)+.284*choke-.186*press+.075*breathBack+.087*sin(7.38*t)*hush+.074*w.fix-.163*inhale+.097*bark;
- let skull=mat(torso,T(0,1.504+strain-.086*plate+.112*roar-.107*hush+.145*nozzle,.516+.139*hush+.097*blast-.094*pulse),RY(.062*roll+.065*f+.074*sin(t*2.07)+.176*w.turn+.284*w.scanX-.161*f*roar+.124*f*press+.581*f*across+.327*f*sear),RX(bPitch+.107*hush+.016*sin(t*16.08)*stagger7),RZ(.057*cos(t*3.14)+.13*w.wince));
+ bPitch+=-.19*rush+.11*pull+.161*brake-.173*haul+.192*jerk+.126*shell-.179*clang-.073*hurt+.107*fresh-.18*w.rage76+.181*flinch-.076*spread;
+ let skull=mat(torso,T(-.076*twist,1.504+strain-.086*plate+.112*roar-.107*hush+.145*nozzle-.128*rush-.086*rebound,
+     .516+.139*hush+.097*blast-.094*pulse-.167*rush-.111*shell-.069*clang),RY(w.eye76-.626*twist+.062*roll+.065*f+.074*sin(t*2.07)+.176*w.turn+.284*w.scanX-.161*f*roar+.124*f*press+.581*f*across+.327*f*sear),RX(bPitch+.107*hush+.016*sin(t*16.08)*stagger7),RZ(.057*cos(t*3.14)+.13*w.wince));
 // The crown moves to the exact swept contact plane. Correction is expressed
 // in world space, then projected back through the Workshop's stage by submit.
 if(hush>.001){
  const p=point(skull,[0,.643,.453]),u=smooth(.01,.842,hush);
  skull[13]+=u*(o.y+2.216-p[1]);
- if(!o.exhibit)skull[12]+=u*(cx+.621*(o.facing||-1)-p[0]);
+ if(!o.exhibit)skull[12]+=u*(cx+.621*(o.state==="stunned"?(o.facing||-1):w.yaw)-p[0]);
  skull[14]+=u*.076;
 }
-const strain7=.7+.18*beat+.11*sin(23*t);
-const drive7=.18+.21*beat+.12*roar+.26*blast+.087*heat;
+const strain7=(.7+.18*beat+.11*sin(23*t)+.286*w.burst76+.43*clang)*(1.-.57*fresh);
+const drive7=.18+.21*beat+.12*roar+.26*blast+.087*heat+.574*burst+.339*rebound;
 const rim7=mat(skull,T(0,.516,.433),RX(-.722));
 const chest7=mat(torso,T(0,.453,.67),RX(-.047));
 const chestTemp=1.+pushed*.387;
-const furnace7=mat(torso,T(0,.858,-.614),RX(-.071*w.land+.07*breath+.024*w.chain),T(0,-.858,.614));
+const furnace7=mat(torso,T(0,.858,-.614),RX(-.071*w.land+.07*breath+.024*w.chain+.121*rebound-.094*brake),T(0,-.858,.614));
 function displayDrake(){
  forge('kaiser',torso);
  forge('rigBank',furnace7);
@@ -15923,7 +16181,7 @@ function displayDrake(){
  forge('reactorRotor',mat(chest7,T(0,0,.128),RZ(spin7)),[chestTemp,.799+.191*beat,.79],false);
  for(let j=0;j<3;j++){
    const full=hp>4*j;
-   if(full)forge('baffle'+j,mat(chest7,T(0,0,.178+.012*breath-.026*pulse),RX(.11*drive7*(j-1)),RZ((1.-clamp((hp-4*j)*.25))*.129*sin(t*11))),white,true);
+   if(full)forge('baffle'+j,mat(chest7,T(0,0,.178+.012*breath-.026*pulse+.029*shell-.047*clang),RX((.11*drive7-.31*shell)*(j-1)),RZ((1.-clamp((hp-4*j)*.25))*.129*sin(t*11))),white,true);
  }
  if(hp<11)forge('seamGlow',torso,[strain7,.86,.8],false);
  if(hp<=8)forge('ventRibs',furnace7,[strain7,.817,.69],false);
@@ -15935,8 +16193,8 @@ function displayDrake(){
    forge('spiral'+chip,mul(skull,S(side,1.,1.)));
    if(!o.exhibit&&!o.defeated&&!staged){
      let pp=point(furnace7,[side*.726,2.014,-.981]);
-     let power=(.033+.181*pushed+.193*blast+.092*nozzle)*(.76+.24*sin(t*11+side));
-     if(power>.04)SDR.airTube?.(pp,add(pp,[.122*side+.064*sin(5*t),.477+1.433*power,-.164]),.097+.2*power,hush>.46?1:.36,power*1.63,hush>.46?mistCool:ringFire);
+     let power=(.033+.181*pushed+.193*blast+.092*nozzle+.267*fresh+.314*burst+.191*rebound+.379*w.rage76)*(.76+.24*sin(t*11+side));
+     if(power>.04)SDR.airTube?.(pp,add(pp,[.122*side+.064*sin(5*t),.477+1.433*power,-.164]),.097+.2*power,hush>.46||fresh>.28?1:.36,power*1.63,hush>.46||fresh>.28?mistCool:ringFire);
      if(chip){
        let q=point(skull,chip===1?[side*1.022,.046,-.035]:[side*1.016,.211,-.533]);
        SDR.airTube?.(q,add(q,[.086*side,.163+.086*beat,0]),.074,.21,.347+.167*beat,ringFire)
@@ -15945,17 +16203,18 @@ function displayDrake(){
  }
  if(!o.exhibit&&hp<=8&&!o.defeated){
    let p=point(chest7,[0,0,.337]);
-   if(hp<=4)SDR.airTube?.(p,add(p,[.131*sin(t*9),.559,.311]),.229,.25,.43*strain7,ringFire);
+   if(hp<=4)SDR.airTube?.(p,add(p,[.131*sin(t*9),.559,.311]),.229,fresh>.28?1:.25,.43*strain7,fresh>.28?mistCool:ringFire);
    E.addDynamicLight(p,[1.,.23,.036],(.12+.641*pushed+.23*blast)*strain7,2.137)
  }
 }
  let open=clamp(.151+.032*breath+.039*inhale+.062*w.reach+(.176+.085*beat)*blast+.121*roar+.152*impact+.126*l+.49*d+.217*w.wince+.171*pulse+.24*w.brimWind+.19*hush*(.68+.32*sin(t*7))-.143*breathBack+.062*w.swallow,.037,1.026);
- heroGlow=.103*w.wince+.014*heat;
- forge('cragTail',mat(torso,T(0,-.016,-.376),RY(.163*sin(t*2.92-.46)+.21*roll),RX(-.225+.094*sin(t*2.61)+.139*plate-.124*tilt)));
+ open=clamp(open+.116*haul+.205*jerk+.219*shock+.161*burst+.145*w.rage76+.212*spread-.623*flinch-.122*shell-.096*pull+.143*brake,.04,1.049);
+ heroGlow=.103*w.wince+.014*heat+.063*clang;
+ forge('cragTail',mat(torso,T(0,-.016,-.376),RY(.163*sin(t*2.92-.46)+.21*roll-1.383*twist+.137*w.chain),RX(-.225+.094*sin(t*2.61)+.139*plate-.124*tilt-.457*rush+.284*haul-.203*jerk+.253*rebound)));
  displayDrake();
  rigExtra(torso,skull,w);
- let glow=.42+.49*beat+.24*heat+.55*blast+.48*pulse;
- forge('blaze',mat(skull,T(0,.013,-.041),RX(-.218+.062*cos(t*3.56)-.091*w.wince-.102*l+.143*w.crest-.058*sink-.092*blast),RZ(.061*roll+.082*w.ring)));
+ let glow=(.42+.49*beat+.24*heat+.55*blast+.48*pulse+.291*clang+.318*w.burst76)*(1.-.681*fresh);
+ forge('blaze',mat(skull,T(0,.013,-.041),RX(-.218+.062*cos(t*3.56)-.091*w.wince-.102*l+.143*w.crest-.058*sink-.092*blast),RZ(.061*roll+.082*w.ring-.131*twist+.078*brake)));
  let jaw=mat(skull,T(0,-.334,.169),RX(open+.014*sin(11.7*t)*w.gape),RY(.027*w.wince+.012*sin(t*5.57)));
  forge('forgeJaw',jaw);
  forge('ironMandible',jaw);
@@ -15963,14 +16222,25 @@ function displayDrake(){
  if(!o.exhibit&&typeof breathJet==='function')breathJet(skull,w,o,t,open,inhale,bark);
  for(let i of [-1,1]){
   let swing=i*cos(ph+.42)*walk;
-  let pitch=.467*swing-.281+.134*tilt+.17*plate-1.936*l-.722*wind-.461*roar+.29*impact-1.086*fling+.218*press+.11*breathBack+.096*hush-.268*w.wince-1.713*d-.165*pulse;
-  let abduction=.323+.063*breath+.468*roar+.127*wind+.197*press-.073*fling-.083*impact+.344*l+.18*blast+.487*d+.091*sink+.077*abs(w.turn)+.207*inhale;
+  let pitch=.467*swing-.281+.134*tilt+.17*plate-1.697*l-.722*wind-.461*roar-.153*impact+.086*fling+.218*press+.11*breathBack+.096*hush-.268*w.wince-1.713*d-.165*pulse;
+  let abduction=.323+.063*breath+.468*roar+.127*wind+.197*press-.073*fling+.187*impact-.339*l+.136*hush+.18*blast+.487*d+.091*sink+.077*abs(w.turn)+.207*inhale;
  pitch+=.11*hobble*i+.036*stagger7*sin(t*11.46+i);
  abduction+=.116*max(0,pushed-.21)*sin(t*6.17+i)-.079*stagger7*i;
-  let shoulder=mat(torso,T(i*.969,.929,.046),RZ(abduction*i),RX(pitch));
-  let fore=mat(shoulder,T(0,-.603,.004),RX(-.457-.283*max(0,-swing)+.348*hush-.34*wind-.217*roar-.267*impact),RZ((-.32+.155*fling)*i),RY(i*(.254-.31*w.rear+.086*w.whisk)),S(i,1,1));
+  const leading=.5+.5*i*f;
+  // Open the hands at the top of the pull. On a charge lead with a
+  // braced fist, leave the far arm behind and swing it through on braking.
+  pitch+=(-2.06-.217*leading)*haul+(.163-.48*leading)*jerk;
+  pitch+=rush*(.663-2.249*leading)-.393*swing*rush+(.418-.341*leading)*pull-(.512+.577*(1.-leading))*brake;
+  pitch+=stamp*(.432-1.267*leading)-shell*(.946-.128*leading)+.248*clang-.169*hurt+.081*rebound-.114*w.air76;
+  abduction+=-.715*haul+.107*jerk+.206*(1-leading)*rush+.281*brake+.262*(1.-leading)*stamp-.197*shell+.241*w.rage76;
+  const tuck=(low?.821:i<0?1.:.412)*flinch;
+  pitch+=.425*tuck-(low?.303:.221)*spread;
+  abduction-=1.014*tuck-.251*spread;
+  let shoulder=mat(torso,T(i*.969,.929+.141*haul+.087*shell-.121*brake,.046+.148*shell+.171*leading*rush),
+      RY(i*(-.106*shell-.116*leading*rush+.137*jerk)),RZ(abduction*i),RX(pitch));
+  let fore=mat(shoulder,T(0,-.603,.004),RX(-.457-.283*max(0,-swing)+.348*hush-.34*wind-.217*roar-.267*impact-.513*shell-.29*leading*rush-.63*jerk+.158*haul-.268*stamp+.29*brake-.561*tuck+.254*spread),RZ((-.32+.155*fling-.397*shell+.551*haul-.34*tuck+.338*spread)*i),RY(i*(.254-.31*w.rear+.086*w.whisk-.441*shell-.217*jerk)),S(i,1,1));
   forge('forgeArm',mul(shoulder,S(i*1.117,1.011,1.116)));forge('forgeHand',fore);
-  let armor=mat(torso,T(1.02*i,1.029+.063*roar+.076*l+.036*w.crest,.041),RZ(i*(.251+.361*roar+.273*l+.131*press)),RX(.161*pitch-.149*fling+.064*plate),S(i,1,1),S(i>0?1:.918));
+  let armor=mat(torso,T(1.02*i,1.029+.063*roar+.076*l+.036*w.crest+.132*haul+.073*shell-.076*rebound,.041+.177*shell+.144*leading*rush),RZ(i*(.251+.361*roar+.273*l+.131*press+.162*haul)),RX(.161*pitch-.149*fling+.064*plate+.176*rebound-.188*shell),S(i,1,1),S(i>0?1:.918));
   let ruined=hp<=8&&i===-1;
   if(!ruined)forge('sallet',armor,i===1?white:[.781,.733,.728]);
   if(!ruined&&hp<=(i===-1?11:7))forge('rupture',armor,[strain7,.86,.751],false);
@@ -15980,6 +16250,19 @@ function displayDrake(){
   let z=stride*walk+.064*i-.076*load+.221*l*i;
   let dy=.26*lift*walk+(.362+.127*i)*l+.067*press*(i<0?1:0);
   let foot=mat(base,T(i*(.508+.051*load+.047*walk),dy,z+.148*i),RY(.291*i),RX(.65*bank*walk+.233*l-.293*fling));
+  if(w.hold76>.001){
+   const a=shoe76[i<0?0:1],blend=clamp(w.hold76);
+   dy=mix(dy,w[a[1]],blend);
+   const px=mix(foot[12],cx+w[a[0]],blend),pz=mix(foot[14],cz+w[a[2]],blend);
+   const p=mix(.65*bank*walk+.233*l-.293*fling,w[a[4]],blend);
+   const ang=mix(yaw+.291*i,w[a[3]],blend);
+   foot=mat(T(px,o.y+dy,pz),RY(ang),RX(p));
+   bank=mix(bank,p,blend);
+   if(blend>.999&&!o.exhibit&&o.grounded&&!o.defeated){
+     const d=bridgePanel(px);
+     if(d)dy+=clamp(d.y+d.h-o.y,-.098,.098)
+   }
+  }
   if(d<.001&&!o.defeated){
    let mx=foot[1],my=foot[5],mz=foot[9];
    let low=min(.005*my+.1*mz-hypot(.182*mx,.311*mz),.029*my+.116*mz-hypot(.318*mx,.458*mz),
@@ -15988,16 +16271,20 @@ function displayDrake(){
   }
   solePoint(foot,.045,.112,.418,1.347);
   forge('forgeBoot',foot);
-  let splint=mat(foot,T(0,.403,.014),RY(i*.077),RX(-.394*bank*walk-.233*l),S(.926,.754,.969));
+  let splint=mat(foot,T(0,.403,.014),RY(i*.077),RX(-.394*bank*walk-.233*l-.081*rebound+.1*brake),S(.926,.754,.969));
   if(i!==1||hp>4)forge('greave',splint,i===1?[.919,.887,.769]:white,false);
   let a=point(base,[i*.423,hip,-.019]),b=point(foot,[0,.558,.027]);
-  let k=mat(lineM(a,b),RX(PI),S(1.034*i,clamp(len(sub(a,b))/.493,.645,1.57),1.11));
+  let k=mat(lineM(a,b),RX(PI),S(1.034*i,clamp(len(sub(a,b))/.493,.527,2.46),1.11));
   forge('forgeThigh',k)
  }
  heroGlow=0;
  if(o.active&&d<.7){
   let m=point(stageFrame?mul(stageFrame,skull):skull,[0,-.24,.753]);
-  E.addDynamicLight([m[0],m[1],m[2]+(stageFrame?-.43:.67)],[1,.29,.05],.058+.192*glow+.73*blast+.89*pulse,2.77);
+  if(!stageFrame&&fresh>.11){
+    const s=point(skull,[0,-.195,1.052]);
+    SDR.airTube?.(s,add(s,[f*.718,.352,.329]),.286,1,.876*fresh,mistCool)
+  }
+  E.addDynamicLight([m[0],m[1],m[2]+(stageFrame?-.43:.67)],fresh>.28?[.239,.761,1.]:[1,.29,.05],.058+.192*glow+.73*blast+.89*pulse+.573*fresh,2.77);
   if(!stageFrame)E.addDynamicLight([cx-.93*f,o.y+2.81,cz-.622],[1.,.315,.082],.39+.61*glow,5.8)
  }
 };
@@ -16029,6 +16316,11 @@ function watchStep(o,r,w,type,side,state,h,load,v){
    lift=clamp(atan2(dy,max(.437,d)),-.616,.676);
    rise=max(m.flinch,w.duck75*.586,m.action==='notice'?.683:0,w.call75*.45);
    call=max(call,m.flinch*.494)
+  }else if(big&&o.temper?.lock){
+   const u=o.temper;
+   dx=u.x-o.x-o.w*.5;dy=u.plan==='rain'?3.61:(u.plan==='breath'?(u.breath[u.lastShot]?.h||.87):.374)-o.h*.737;
+   d=hypot(dx,u.z-(o.z||0));look=1.;lift=clamp(atan2(dy,max(.716,d)),-.697,.684);
+   rise=u.plan==='rain'?.189:0
   }else if(p&&!p.dead&&(!big||o.active)){
    dx=p.x+p.w*.5-o.x-o.w*.5;
    dy=p.y+p.h*.74-o.y-o.h*(big?.74:.72);
@@ -16347,7 +16639,7 @@ shape('opposable',()=>{
 function forgeFingers(fore,w,t,i,press){
  // Spreading, grasping and delayed release; the four digits do not
  // reach the fully curled pose on the same frame.
- let grab=clamp(.56+.42*w.load+.12*w.leap-.48*w.roar-.31*w.stun-.52*w.dead+.071*w.sway+press*.37);
+ let grab=clamp(.56+.42*w.load+.12*w.leap-.48*w.roar-.31*w.stun-.52*w.dead+.071*w.sway+press*.37-.536*w.haul76+.521*w.jerk76+.43*w.run76+.33*w.guard76-.204*w.cold76);
  forge('midCuff',fore,white,false);
  for(let j=0;j<4;j++){
    let x=.209-j*.14,y=-.758+.049*abs(j-1.32),k=1.-.047*abs(j-1.27);
@@ -20415,9 +20707,49 @@ function studyCrew(o,i,k,h,t){
  }
  o.vx=damp(o.vx,-target,target>3?16.93:12.66,h)
 }
+// The service bench is strictly a pose player: no collisions, valve
+// effects, camera cues, damage or sounds are attached to this subject.
+function benchForge(o,k,sec,h){
+ const u=o.temper||(o.temper={});
+ let t=sec;
+ function cue(state,begin,end){
+   o.state=state;u.at=t-begin;u.span=end-begin;o.stateTimer=end-t
+ }
+ u.at=0;u.span=1;
+ u.plate=u.quiver=u.slip=u.steam=u.pulse=u.impact=u.crash=u.anger=u.heat=0;
+ if(k===4){
+   t%=3.46;
+   if(t<.966)cue('fire_charge',0,.966);
+   else if(t<1.897){
+     cue('breath',.966,1.897);
+     const age=u.at<.366?u.at:u.at-.366;
+     if(age<h)track(o).kickV=42.;
+     u.pulse=smooth(.156,0,age)
+   }else cue('stunned',1.897,3.46);
+ }else if(k===5){
+   t%=2.997;
+   if(t<.794)cue('stamp_ready',0,.794);
+   else if(t<1.06){cue('stamp',.794,1.06);u.impact=smooth(.251,.0,u.at)}
+   else if(t<2.31)cue('stunned',1.06,2.31);
+   else cue('idle',2.31,2.997)
+ }else if(k===6){
+   t%=4.238;
+   if(t<.715){cue('patrol',0,.715);u.plate=1;u.quiver=smooth(.231,.0,abs(t-.372))}
+   else if(t<1.781)cue('ram_ready',.715,1.781);
+   else if(t<2.478)cue('ram',1.781,2.478);
+   else if(t<2.905){cue('skid',2.478,2.905);u.crash=smooth(.428,0,u.at);u.impact=.68*u.crash;u.steam=1}
+   else{cue('stunned',2.905,4.238);u.steam=smooth(.82,0,u.at)}
+   o.vx=o.state==='ram'?-min(9.2,1.71+32.17*u.at):o.state==='skid'?-6.71*exp(-7.56*u.at):0
+ }else if(k===7){
+   t%=4.088;
+   if(t<1.266)cue('rain_ready',0,1.266);
+   else if(t<2.488){cue('rain',1.266,2.488);u.impact=smooth(.251,.0,u.at)}
+   else cue('stunned',2.488,4.088)
+ }
+}
 const Stage=SDR.Study={
  opened:false,index:0,loop:0,angle:.32,goal:.32,inertia:0,drag:null,subject:null,
- actions:[['Idle','Sprint','Fire suit','Jump'],['Idle','Haul','Alert','Shield','Shake'],['Idle','Haul','Shell','Spin','Alert','Charge','Pour'],['Idle','Patrol','Roar','Slam','Breath'],['Hover','Leap','Fall','Warn','Quench']],
+ actions:[['Idle','Sprint','Fire suit','Jump'],['Idle','Haul','Alert','Shield','Shake'],['Idle','Haul','Shell','Spin','Alert','Charge','Pour'],['Idle','Patrol','Roar','Slam','Breath','Stomp','Rush','Hoist'],['Hover','Leap','Fall','Warn','Quench']],
  rate:1,clock:0,elapsed:0,scale:1,lastLoop:0,
  sizes:[.994,1.312,.976,.344,1.226],
  get active(){return this.opened&&State.mode==='title'},
@@ -20455,7 +20787,7 @@ const Stage=SDR.Study={
    while(dt>1e-8){
      const h=min(dt,1/60);dt-=h;
      this.elapsed+=h;
-     if(i!==1&&i!==2)o.vx=damp(o.vx,-target,10.21,h);
+     if(i!==1&&i!==2&&!(i===3&&k===6))o.vx=damp(o.vx,-target,10.21,h);
      if(i===4){
        o.vy=damp(o.vy,k===1?11:k===2?-11:.37,8.6,h);
        let loft=clamp(o.vy/11,-1,1);
@@ -20467,11 +20799,7 @@ const Stage=SDR.Study={
         wet:k===4?smooth(.0,.191,a)*smooth(1.95,.814,a):0,bump:k===4?smooth(.39,.017,a):0,heat:0};
        continue
      }
-     if(i===3&&k===4){
-       let u=this.elapsed%3.7;
-       o.state=u<1.1?'fire_charge':u<2.6?'breath':'idle';o.stateTimer=1.1-u;
-       if((u>=1.11&&u<1.86)&&(u-1.11)%.334<h)track(o).kickV=41.
-     }
+     if(i===3)benchForge(o,k,this.elapsed,h);
      if(jump||slam){
        // Use the actual upward / downward velocities in the rig. The pedestal
        // compresses world travel into the space of the close-up lens.
@@ -24365,6 +24693,7 @@ function steamPulse(d,b,dt){
    if(SDR.Gameplay.damageBoss(1,'steam',pos)){
       SDR.Events.emit('forge:cooled',{pos});
       if(!b.defeated&&!(b.phaseGuard>0)){
+       if(b.temper){b.temper.steam=1;b.temper.heat=0;b.temper.impact=.82}
        b.vx=0;b.state='stunned';b.stateTimer=1.642;b.vulnerableStomp=true;
        SDR.Events.emit('boss:open',{pos,dur:b.stateTimer,phase:b.phase})
       }
@@ -24446,10 +24775,193 @@ function stepFurnace(dt){
    if(was>0&&!d.spent)City.sound('latch',d.eye.pos,.31,1.217,{at:.118})
  }
 }
+// The marks are heat in the grating, not a second HUD. A rigid outer
+// footprint shows what to clear, a moving inner ring shows *when*. Each
+// cue is attached to the moving load surface rather than the camera.
+shape('ironSeal',()=>{
+ for(let j=0;j<8;j++){
+   const a=TAU*j/8+.052;
+   hoop(0,.0,0,.963,.032,0xff8323,COAL,6,5,a,.67);
+   hoop(0,.0,0,.865,.011,0xf3490e,COAL,5,4,a+.031,.578);
+   push(RY(a),()=>{
+     box(0,.009,.932,.069,.04,.187,0xffb23d,COAL);
+     for(let k=-1;k<=1;k++)box(.149*k,.012,.763,.026,.02,k?.062:.106,0xff6918,GLOW)
+   })
+ }
+});
+shape('ironFlow',()=>{
+ for(let j=0;j<5;j++)hoop(0,0,0,.968,.033,0xffac43,COAL,9,5,j*TAU/5+.061,1.163);
+ for(let i=0;i<4;i++)push(RY(i*PI*.5),()=>{
+   box(0,.0,.824,.034,.028,.267,0xff6924,COAL);
+   box(0,.0,.689,.129,.033,.031,0xffdc89,COAL)
+ })
+});
+// On the approach, hot flecks shear off Krag's boot along the two sides
+// of the charge corridor. The head of the rail faces the locked endpoint.
+shape('ironShoes',()=>{
+ for(let s of [-1,1]){
+   for(let i=0;i<9;i++)box(.05+i*.111,0,s*.893,.093,.026,.044,i%2?0xeb480d:0xff8021,COAL);
+   for(let i=0;i<4;i++)push(mat(T(.164+i*.23,.022,s*.27),RY(-s*.169)),()=>box(0,0,0,.009,.02,.517,0xff9626,COAL))
+ }
+});
+shape('crosshead',()=>{
+ // A replaceable swage and two bands on an octagonal cast-iron cage.
+ cyl(0,.028,0,.387,.772,0x30282a,IRONSTONE,8,.353,.035);
+ cyl(0,-.327,0,.458,.182,0x483b33,IRONSTONE,12,.457,.022);
+ cyl(0,-.194,0,.407,.058,0xb07637,BRONZE,12,.406,.012);
+ cyl(0,.23,0,.423,.087,0x956134,BRONZE,12,.409,.016);
+ cyl(0,.344,0,.397,.141,0x443233,RIVET,12,.281,.021);
+ cyl(0,.433,0,.181,.084,0x784733,PLATE,12,.181,.01);
+ for(let j=0;j<8;j++)push(RY(j*PI*.25),()=>{
+   box(0,.035,.38,.136,.361,.062,0x423129,PLATE,.017);
+   boltHead([0,.131,.401],[0,.131,.434],.033,0xd88d43,BRONZE);
+   boltHead([0,-.078,.401],[0,-.078,.434],.031,0xde9643,BRONZE);
+   box(0,-.339,.438,.073,.104,.037,0x92603c,BRONZE,.009);
+   box(0,-.414,.252,.157,.034,.266,0x51484a,IRON,.011)
+ });
+ cyl(0,-.424,0,.223,.046,0x27191c,GREASE,16,.211,.01);
+ push(mat(T(0,.531,0),RX(PI/2)),()=>hoop(0,0,0,.119,.037,0x867363,PLATE,14,6))
+});
+shape('dieHeat',()=>{
+ hoop(0,.161,0,.399,.026,0xff7e1a,COAL,16,5);
+ hoop(0,-.162,0,.422,.025,0xff4307,COAL,16,5);
+ hoop(0,-.289,0,.455,.019,0xff9921,COAL,24,5);
+ cyl(0,-.45,0,.184,.022,0xffba4a,COAL,12);
+ for(let j=0;j<8;j++)push(RY((j+.5)*PI*.25),()=>{
+   box(0,.01,.388,.052,.267,.041,0xff8429,COAL);
+   box(0,.01,.414,.027,.191,.009,0xffdda1,COAL)
+ })
+});
+shape('dieChain',()=>{
+ for(let i=0;i<16;i++)push(mat(T(0,.161*i,0),RY(PI*i*.5-.23),RX(PI*.5),S(.569,1,1.186)),()=>{
+   hoop(0,0,0,.109,.027,0x463636,RIVET,10,4)
+ })
+});
+shape('dieCatch',()=>{
+ for(let k=0;k<2;k++)push(RY(PI*k),()=>{
+   box(0,.0,.833,.401,.409,.091,0x402c24,PLATE,.021);
+   box(0,.017,.884,.119,.261,.015,0xa87237,BRONZE,.012);
+   for(let j of [-1,1])box(j*.269,-.054,.823,.067,.544,.031,0xa27841,BRONZE,.006)
+ })
+});
+shape('dieAlarm',()=>{
+ for(let j of [-1,1]){
+   box(0,-.321,j*.823,1.63,.064,.074,0xff5613,COAL);
+   box(.424*j,-.094,.825,.074,.449,.065,0xff7e13,COAL);
+   box(.083*j,.016,.902,.071,.224,.038,0xff991c,COAL);
+ }
+});
+// A bowed line of lifted clinker. The bright fracture beneath the dark
+// cap always stays as wide and high as the active ground-wave collision.
+shape('wakeRidge',()=>{
+ for(let j=-5;j<=5;j++){
+   let z=j*.226,y=.783+.157*sin(j*7.58+.4),x=.11-.014*j*j;
+   push(mat(T(x,y*.396,z),RZ(.184+.139*sin(j*3.3)),RY(.23*j)),()=>{
+     box(0,0,0,.271,y*.778,.262,0x50291f,IRONSTONE,.052,.117);
+     box(.157,.013,.04,.064,y*.899,.193,0xff5610,COAL,.015);
+     box(.138,.402*y,.07,.173,.108,.246,0xffbf51,COAL,.025);
+     box(-.163,.211*y,-.048,.055,y*.361,.109,0xf7560e,GLOW);
+     box(-.249,-y*.124,0,.218,y*.479,.289,0x813929,CHISEL,.024,.211)
+   })
+ }
+});
+function deckHeight(x,z){
+ let d=bridgePanel(x)||City.bedAt(x,z,2.18,1.691);
+ return d?d.y+d.h:2
+}
+function hotFootprint(x,z,rx,rz,swallow,power,wet){
+ let y=deckHeight(x,z)+.049,gain=.63+.421*power+.221*swallow;
+ const cold=wet?[.022,.33,.61]:[1.,.32,.05];
+ const heat=wet?[.057,.331,.561]:[gain,gain*.521,gain*.42];
+ const m=mat(T(x,y,z),S(rx,1,rz));
+ submit('ironSeal',m,heat,false,'bridge_iron');
+ const k=max(.11,.984-.814*swallow);
+ submit('ironFlow',mat(m,T(0,.009,0),RY(.263+.687*swallow),S(k,.86,k)),heat,false,'bridge_iron');
+ E.addDynamicLight([x,y+.374,z],cold,.586+1.361*gain,1.24+rx*1.31);
+ const h=.104+.282*swallow;
+ for(let i of [-1,1]){
+   let q=[x+i*rx*.837,y,z+.174];
+   SDR.airTube?.(q,add(q,[i*.048,h,.04]),.083+.052*power,wet?1:.14,.51+1.03*swallow,wet?mistCool:ringFire)
+ }
+}
+function drawDie(b,u,d,t,a){
+ if(d.done&&d.fade<=0)return;
+ let vibrate=.018*sin(49.*t+d.i*2.3);
+ let j=d.age,awake=clamp(u.age-u.lockAt),mouth=!d.fall&&!!d.slab?.intact;
+ const x=d.x,z=d.z,y=d.done?d.y:mix(d.old,d.y,a),bay=deckHeight(x,z);
+ const warning=!d.fall?1.-clamp((b.state==='rain'?d.lag-u.at:b.stateTimer+d.lag)/(u.wind+d.lag))*.69:1.;
+ const glow=.91+.23*sin(17.*t+d.i*1.77);
+ if(!d.done)hotFootprint(x,z,.821,.797,warning*.77+.23*smooth(6.99,2.362,y),glow,d.wet);
+ let color=[glow*1.31,glow*.69,glow*.51];
+ if(mouth){
+   let m=mat(T(x,d.slab.y+.428,0),RZ(vibrate));
+   submit('dieCatch',m,white,true,'bridge_iron');
+   submit('dieAlarm',m,color,false,'bridge_iron')
+ }else{
+   let away=smooth(0.,.25,awake),payout=!d.fall?(1.-away)*1.378:0;
+   let scale=d.done?max(.036,smooth(.015,.286,d.fade)):1;
+   let m=mat(T(x,d.done?bay+.423*scale:y+payout,z),RY(d.i*1.03+.26+(d.fall?3.889*j:vibrate)),RZ(d.fall?.283*sin(6.6*j):vibrate),S(scale));
+   submit('crosshead',m,d.wet?[.42,.66,.774]:white,true,'bridge_iron');
+   if(!d.wet)submit('dieHeat',m,color,false,'bridge_iron');
+   if(!d.slab&&(!d.fall||j<.37))
+     submit('dieChain',mat(T(x,d.start+.487+payout+smooth(0,.375,j)*3.08,z),RZ(.024*sin(9*t))),white,true,'boss_forge')
+ }
+ if(!d.done){
+   E.addDynamicLight([x,y-.57,z+.693],d.wet?[.21,.472,1.]:[1,.29,.045],2.49*glow,2.371);
+   if(d.fall){
+     let p=[x,y+.181,z];
+     SDR.airTube?.(p,add(p,[.042,.23-.08*d.vy,.08]),d.wet?.526:.31,d.wet?1.:.126,d.wet?.697:1.345,d.wet?mistCool:ringFire)
+   }else{
+     for(let i of [-1,1]){
+       const f=(awake*1.59+.429*d.i+.411*i+1.)%1.,yy=mix(y-.49,bay+.116,f*f);
+       let p=[x+i*(.243+.153*f),yy,z+.352+.136*cos(t*7.2+i)];
+       SDR.airTube?.(p,add(p,[.032,.079+.261*f,.018]),.024+.025*f,.123,1.271,ringFire)
+     }
+   }
+ }
+}
+function drawCrucible(a){
+ const b=State.boss,u=b?.temper;
+ if(!u||!b.active||b.defeated)return;
+ const s=b.state,t=A.time,x=b.x+b.w*.5,g=.68+.32*sin(t*13.042),z=b.z||0;
+ if(s==='rain_ready'||s==='rain'){
+   for(let d of u.marks)drawDie(b,u,d,t,a)
+ }else if(u.lock&&(s==='slam_windup'||s==='leap')){
+   const countdown=s==='leap'?.516+.484*clamp(u.at/u.flight):.516*(1.-clamp(b.stateTimer/u.wind));
+   hotFootprint(u.x,z,1.379,1.061,countdown,g,false)
+ }else if(u.lock&&(s==='ram_ready'||s==='ram'||s==='stamp_ready')){
+   const step=s==='stamp_ready',rush=s==='ram',dx=(u.x-x)*u.dir;
+   let length=max(.01,dx-.652),y=deckHeight(x+u.dir,0)+.057;
+   if(length>.35&&!step)submit('ironShoes',mat(T(x+.478*u.dir,y,0),RY(u.dir<0?PI:0),S(length,1,1)),[1.05,.389+g*.37,.51],false,'bridge_iron');
+   if(!rush||dx>1.12)hotFootprint(u.x,z,step?.672:.773,.92,rush?.946:1.-clamp(b.stateTimer/u.wind),g,false)
+ }
+ if(u.steam>.05||u.crash>.14){
+   const cold=u.steam>.04,v=max(u.crash,u.steam);
+   for(let i of [-1,1]){
+     let p=[x+.596*i,b.y+.12,.18+.214*i];
+     SDR.airTube?.(p,add(p,[.32*i,1.17*v,.127*i]),.41*v,cold?1:.26,.672*v,cold?mistCool:tipFire)
+   }
+ }
+ if(u.anger>.013){
+   let v=sin(u.anger*PI),p=[x,b.y+1.731,z-.761];
+   E.addDynamicLight(p,b.phase===2?[.073,.451,1.]:[1,.248,.042],v*5.482,5.27)
+ }
+}
+SDR.drawWave=function(sw,t){
+ let x=sw.x,z=sw.z,dx=Math.sign(sw.vx);
+ let f=clamp((sw.maxAge-sw.age)*6),h=sw.h*(1.026+.051*sin(t*25));
+ let y=deckHeight(x,z);
+ submit('wakeRidge',mat(T(x,y,z),RY(dx<0?PI:0),S(sw.w,h*(.531+.469*f),.964)),[.614+.487*f,.922,.813],false,'bridge_iron');
+ for(let i=-2;i<=2;i++){
+   let v=.66+.31*cos(21.*t+1.34*i),p=[x-.083*dx,y+.119,z+i*.456];
+   SDR.airTube?.(p,add(p,[-dx*(.181+.324*v),.108+v*h,.084*sin(t*5.31+i)]),.226+.106*v,.241,.426+f*.987,i%2?ringFire:tipFire)
+ }
+ E.addDynamicLight([x,y+.62,z+.437],[1,.26,.071],1.35+1.89*f,3.63)
+};
 function drawFurnace(a){
  if(State.levelIndex!==2||State.inspectorHold)return;
  let clock=A.time;
- drawCoals(a);
+ drawCoals(a);drawCrucible(a);
  for(let d of City.quenchers){
    let {x,y,z}=d;
    if(!inVista(x,y,z,2.673))continue;
@@ -31370,7 +31882,7 @@ void main(){
     const opts = {
       mesh: pc.mesh || pc.inMesh, material: mainMat, pos: pos, quat: o.quat || [0, 0, 0, 1], vel: o.vel, angVel: o.ang, scale: s, halfExtents: he,
       density: o.dens || 2000, mass: Math.max(0.12, s[0] * s[1] * s[2] * 0.007 * (o.dens || 2000)), radius: Math.max(0.045, Math.min(he[0], he[1], he[2]) * 0.6 + (he[0] + he[1] + he[2]) * 0.12),
-      fractureFace: pc.mesh ? (o.frac || 0) : 0.8, mossBoost: o.moss || 0, emissiveBoost: 0, castShadow: o.shadow !== false, maxAge: 1e9, restitution: o.rest === undefined ? 0.16 : o.rest, friction: o.fric || 0.55, kind: o.kind || 'shard'
+      fractureFace: pc.mesh ? (o.frac || 0) : 0.8, mossBoost: o.moss || 0, emissiveBoost: 0, castShadow: o.shadow !== false, maxAge: o.life ?? 1e9, restitution: o.rest === undefined ? 0.16 : o.rest, friction: o.fric || 0.55, kind: o.kind || 'shard'
     };
     if (P.supportsParts && parts.length) opts.parts = parts;
     let b = null;
@@ -31451,6 +31963,7 @@ void main(){
     P.invalidateWorldIndex();
     P.applyRadialImpulse([cx, cy, cz], 2.6, 5.2);
 
+    const beam=d.id?.startsWith('boss_slab')&&State.boss?.active;
     const set = w > 1.4 ? SETS.slab : SETS[cls], pieces = set[rng.int(0, set.length - 1)];
     const speed = Math.min(17, Math.hypot(iv[0], iv[1], iv[2]) * 1.5 + 2), dir = unit(iv), R = 0.56 * Math.max(w, h, 1);
     let n = 0;
@@ -31459,18 +31972,20 @@ void main(){
       const r = [pos[0] - ip[0], pos[1] - ip[1], pos[2] - ip[2]], dist = Math.hypot(r[0], r[1], r[2]) || 1, near = Math.exp(-(dist * dist) / (R * R));
       const push = speed * near * rng.range(0.3, 1.25), spread = (0.9 + 2.4 * near) * rng.range(0.6, 1.3) / dist;
       const v = [dir[0] * push + r[0] * spread + pc.c[0] * 2.2 + rng.range(-0.4, 0.4), dir[1] * push + r[1] * spread * 0.8, dir[2] * push + r[2] * spread * 0.6 + pc.c[2] * 2.4 + rng.range(-0.5, 0.5)];
+      // The heavy backing stones peel into the pit behind the bridge;
+      // only the small chips and sparks spray across the sight line.
+      if(beam){v[0]*=.583;v[1]*=.736;v[2]=-Math.max(4.73,Math.abs(v[2])+4.33+near*1.617)}
       const lever = [pc.c[0] * w, pc.c[1] * h, pc.c[2] * dp], k = 1.6 * (0.25 + near);
       const a = [(lever[1] * v[2] - lever[2] * v[1]) * k + rng.range(-2, 2), (lever[2] * v[0] - lever[0] * v[2]) * k + rng.range(-2, 2), (lever[0] * v[1] - lever[1] * v[0]) * k + rng.range(-3, 3)];
-      if (spawn(pc, pos, dims, { mat: d.material || 'brick', inMat: inMat, vel: v, ang: a, dens: DENS[cls], moss: d.mossBoost || 0, home: { x0: d.x, x1: d.x + w, y0: d.y, y1: d.y + h, s: pc.c[2] < -0.12 ? -1 : 1 }, inFrac: cls === 'glass' ? 0.12 : cls === 'crate' ? 0.35 : 0.8, rest: cls === 'crate' ? 0.24 : 0.15 })) n++;
+      if (spawn(pc, pos, dims, { mat: d.material || 'brick', inMat: inMat, vel: v, ang: a, dens: DENS[cls], moss: d.mossBoost || 0, life: beam ? 4.33+pc.c[0] : undefined, home: { x0: d.x, x1: d.x + w, y0: d.y, y1: d.y + h, s: beam||pc.c[2]<-.12?-1:1 }, inFrac: cls === 'glass' ? 0.12 : cls === 'crate' ? 0.35 : 0.8, rest: cls === 'crate' ? 0.24 : 0.15 })) n++;
     }
     for (; n < MAX_BLOCK; n++) {
       const p = [clamp(ip[0] + rng.range(-0.3, 0.3), d.x + 0.05, d.x + w - 0.05), clamp(ip[1] + rng.range(-0.15, 0.35), d.y + 0.05, d.y + h - 0.05), cz + rng.range(-0.3, 0.5)];
       crumb(p, [dir[0] * speed * rng.range(0.2, 0.75) + rng.range(-1.6, 1.6), dir[1] * speed * rng.range(0.2, 0.7) + rng.range(-0.5, 1.2), rng.range(-0.6, 1.8)], rng.range(0.06, 0.13), inMat, cls);
       if (own.length) own[own.length - 1].home = { x0: d.x, x1: d.x + w, y0: d.y, y1: d.y + h, s: p[2] < cz - 0.1 ? -1 : 1 };
     }
-    if (Engine.triggerHitstop) Engine.triggerHitstop(0.032);
-    shake(0.36);
-    dust(cls, [cx, cy, cz], 14, 3.0, 0.8); dust(cls, ip, 6, 1.6, 0.55);
+    if(!beam){if(Engine.triggerHitstop)Engine.triggerHitstop(.032);shake(.36)}
+    dust(cls, [cx, cy, cz], beam?6:14, 3.0, beam?.626:.8); dust(cls, ip, beam?3:6, 1.6, .55);
     if (cls === 'glass') P.spawnBurst('spark', ip, 4, { speed: 4.5, emissive: 1.6, size: 0.05, color: [1, 0.62, 0.3, 0.9] });
     loosen(d);
     Events.emit('brick:fractured', { block: d, pos: [cx, cy, cz], shardCount: n });
@@ -40904,7 +41419,7 @@ W.drawChannels=gl=>{
       hp: BOSS_MAX_HP,
       maxHp: BOSS_MAX_HP,
       phase: 1,
-      state: 'idle', // 'idle'|'roar'|'patrol'|'slam_windup'|'leap'|'slam'|'stunned'|'fire_charge'|'breath'|'hurt'|'falling'|'defeated'
+      state: 'idle', // Wind-ups, actions & recovery: see Crucible.cycle
       stateTimer: 1.0,
       animTime: 0,
       enraged: false,
@@ -41951,6 +42466,7 @@ W.drawChannels=gl=>{
       _bossQuake = 0;
       b.phaseGuard = 0;
       b.hurtCooldown = 0;
+      Iron.clear(b);
       if (inBossFight) {
         _bossDeaths++;
         // The armory ignition cell just behind the beacon is loaded again for the rematch
@@ -41966,7 +42482,14 @@ W.drawChannels=gl=>{
 
     function _tryShootPlayerFireball(p) {
     let count=0;
-    for(let b of State.projectiles)if(b.active&&b.owner==='player')count++;
+    const ring=State.level?.bossArena,duel=ring?.active&&!ring.defeated;
+    for(const b of State.projectiles){
+      if(!b.active||b.owner!=='player')continue;
+      // A miss travelling out of the sealed arena should finish its
+      // arc in the world, not hold the trigger through a punish window.
+      if(duel&&(b.vx>0&&b.x>ring.axePos[0]+.25||b.vx<0&&b.x<ring.xMin-.25))continue;
+      count++
+    }
     if(count>=FIREBALL_MAX_ACTIVE)return;
     const city=SDR.City,aim=city.select(p),spark=State.powerState<2;
     const dir=p.facing<0?-1:1,r=spark?.132:.227;
@@ -42082,7 +42605,7 @@ W.drawChannels=gl=>{
         if(e.alive&&!e.rescue7&&e.type!=='cinderling')slab(e.x,e.y,e.z||0,e.w,e.h,e.type==='rivetback'?.823:.796,e,'enemy',rad+.043)
       }
       let b=State.boss;
-      if(b?.active&&!b.defeated)slab(b.x,b.y,b.z||0,b.w,b.h,1.938,b,'beast',rad+.093)
+      if(b?.active&&!b.defeated)slab(b.x,b.y,b.z||0,b.w,Iron.height(b),1.938,b,'beast',rad+.093)
     }else if(P&&!P.dead){
       slab(P.x+.037,P.y+.042,P.z||0,P.w-.074,P.h-.084,.66,P,'hero');
       for(let e of State.enemies){
@@ -42637,7 +43160,7 @@ W.drawChannels=gl=>{
         _resolveEntityFallback(e, dt);
 
         e.shellWakeTimer = (e.shellWakeTimer || 6.5) - dt;
-        if (e.shellWakeTimer <= 0) {
+        if (e.shellWakeTimer <= 0&&!e.retired76) {
           e.state = 'patrol';
           e.h = 1.26;
           e.vx = e.facing * RIVETBACK_SPEED*.142;
@@ -42716,7 +43239,7 @@ W.drawChannels=gl=>{
       }
 
       // ---- 4. Player <-> Enemy Interaction ----
-      if (p && !p.dead && e.alive&&!e.rescue7) {
+      if (p && !p.dead && e.alive&&!e.rescue7&&!e.retired76) {
         const pad = (e.type === 'rivetback' && e.state === 'shell_idle') ? -0.05 : 0.05;
         if (Math.abs((p.z||0)-(e.z||0))<(e.state==='shell_sliding'?.774:.666)&&_aabbOverlap(p.x + pad, p.y, p.w - pad * 2, p.h - 0.05, e.x + pad, e.y, e.w - pad * 2, e.h)) {
           _handlePlayerEnemyContact(p, e);
@@ -42807,6 +43330,603 @@ W.drawChannels=gl=>{
   // 9. 3-Phase Krag Ironjaw Boss & Sequential Bridge Collapse
   // ============================================================================
 
+  // Krag 7.6 · The last pressure engine. His act changes with damaged
+  // hardware, not with elapsed time. Decisions sample motion, never input.
+  // All solid contacts, the two working relief valves and the draw rig
+  // share one fixed-step performance. Nothing is scheduled on wall time.
+  const Iron = SDR.Crucible = (()=>{
+    const {abs,min,max,sqrt,hypot,sign,sin,cos,exp,PI}=Math;
+    const {clamp,damp,smoothstep:ease}=M;
+    const mid=o=>o.x+o.w*.5;
+    const fx=(name,p,v=.4,t=1,g=.12)=>SDR.City.sound(name,p,v,t,{gap:g});
+    const cap=(b,x)=>clamp(x,b.patrolMin+b.w*.5,b.patrolMax+b.w*.5);
+    const track=(b,kind,pos,reason)=>Events.emit('iron:'+kind,{action:b.temper?.plan,phase:b.phase,pos,reason});
+    const span76={vault:'slam_windup',heel:'stamp_ready',breath:'fire_charge',ram:'ram_ready',rain:'rain_ready'};
+    const clockOf=(b,s,t)=>{b.state=s;b.stateTimer=t;b.temper.last=s;b.temper.at=0;b.temper.span=t;return t};
+    const loc=(b,h=.05)=>[mid(b),b.y+h,b.z||0];
+    function init(b){
+      if(b.temper)return b.temper;
+      let x=mid(b),u={
+        x,z:0,end:x,dir:b.facing,relief:false,last:null,span:1,at:0,age:0,scan:0,
+        plan:'',lock:false,reason:'',round:b.phase,number:0,
+        prior:'',previous:'',plate:0,block:0,guard:0,hits:0,burst:0,
+        heat:0,steam:0,slip:0,crash:0,force:0,quiver:0,tilt:0,pulse:0,discharge:0,
+        anger:0,hurt:0,focus:0,glance:0,drenched:false,
+        px:x+b.facing*6,py:b.y,pz:0,sx:0,sz:0,
+        air:0,fast:0,still:0,shots:0,drift:0,range:8,evade:0,turn:0,give:0,safe:0,
+        breath:[],marks:[],rumble:0,impact:0,slabs:0,trail:0,ready:0,
+        vent:0,lastShot:0,wind:0,head:0,lockAt:0,flight:0
+      };
+      Object.defineProperty(b,'temper',{value:u,writable:true,configurable:true});
+      return u
+    }
+    function clear(b){
+      if(!b)return;
+      if(b.temper){
+        b.temper.marks.length=0;b.temper.breath.length=0;
+        delete b.temper
+      }
+      b.chill75=b.vent75=b.steam75=b.vapour75=0;
+      b.windupDur=b.windupSpan=0;
+      const c=SDR.City;
+      for(let d of c.quenchers||[]){
+        d.spent=d.flow=d.kick=d.rad=d.echo=d.flash=d.used=d.fallCount=0;
+        d.hit=d.pooled=d.eye.lit=d.eye.on=d.eye.auto=false
+      }
+      // The world outside the arena survives a checkpoint. Live attacks
+      // from the previous duel, including a resuming puddle, must not.
+      for(let f of c.scars||[])if(f.who==='boss'&&f.live&&f.pos[0]>92){f.flame=false;f.live=false}
+      for(let v of c.slicks||[])if(v.x>=102){v.spent75=true;v.vol=0}
+      if(c.coals)c.coals.length=0;
+      if(c.hauls)for(let i=c.hauls.length-1;i>=0;i--)if(c.hauls[i].spill)c.hauls.splice(i,1);
+      c.blow=null;
+      const m=SDR.Motion?.track?.(b);if(m){m.ankles76=null;m.kickV=0}
+    }
+    function cancel(b,final=false){
+      const u=b.temper;if(!u)return;
+      u.breath.length=0;u.marks.length=0;u.lock=false;u.plan='';u.age=u.at=0;
+      u.plate=u.hits=u.block=0;u.relief=false;u.guard=.75;u.drenched=false;u.give=0;b.breathShotsLeft=0;
+      if(final){
+        u.heat=u.force=u.crash=u.steam=u.anger=0;
+        b.chill75=b.vent75=b.steam75=0
+      }
+    }
+    function phase(b){
+      const u=init(b);cancel(b);
+      u.number=0;u.prior=u.previous='';u.round=b.phase;u.anger=1;u.heat=.23;u.rumble=1;u.ready=0;
+      u.plate=0;u.evade=0;u.last='roar';u.span=b.stateTimer;
+      u.wind=0;u.relief=true;
+    }
+    function strike(b,cause,pos){
+      const u=init(b),front=((pos?.[0]??mid(State.player))-mid(b))*b.facing;
+      if(cause==='fireball'){
+        const raised=u.plate>0&&front>=.13&&b.state!=='stunned'&&b.state!=='hurt';
+        u.shots=min(4,u.shots+1.01);u.glance=.26;
+        if(raised){
+          if(!u.block){
+            u.block=.173;u.quiver=1;
+            const a=pos||loc(b,1.9);
+            _burst('spark',a,7,{speed:4.35,scale:.72,color:[1.,.691,.251],emissive:1.58});
+            Events.emit('boss:clang',{pos:a});track(b,'block',a,'mantle')
+          }
+          return false
+        }
+        if(b.state!=='stunned'&&b.state!=='hurt'&&front>=0){
+          u.hits=u.burst>0?u.hits+1:1;u.burst=1.347;
+          if(u.hits>=2&&!u.guard){
+            // Close the mantle after a pair of frontal hits. The back,
+            // ceiling, shell and valves are never protected. He MUST lower
+            // it when the move resolves, even if Dario is still firing.
+            u.plate=3.92;u.hits=0;u.heat=min(1,u.heat+.19);
+            const a=loc(b,1.78);fx('chain',a,.43,.791);
+            track(b,'shield',a,'sustained fire');
+            if(b.state==='patrol')b.stateTimer=min(.257,b.stateTimer)
+          }
+        }
+      }else{
+        if(cause==='steam'||cause==='iron')u.steam=1;
+        if(cause==='stomp'||cause==='shell'||cause==='steam'||cause==='iron')cancel(b)
+      }
+      u.hurt=cause==='fireball'?.46:1;u.tilt=sign(front)||1;
+      return true
+    }
+    const wet=(x,y,z)=>SDR.City.wetAt(x,y,z,.193)||0;
+    const under=(x,a=.5)=>{
+      for(let d of SDR.City.quenchers||[])if(d.flow>.151&&d.flow<1.762&&abs(d.x-x)<a)return d
+    };
+    function observe(b,u,p,dt){
+      u.scan-=dt;if(u.scan>0||!p||p.dead)return;
+      const st=u.scan=.084,dx=mid(p)-mid(b),dz=(p.z||0)-(b.z||0);
+      const vx=clamp(p.vx||0,-10.4,10.4),vz=clamp(p.vz||0,-5,5);
+      // Short, low-pass samples don't give away the next move. A reversal
+      // after the hammer or the muzzle has locked can always beat the read.
+      u.sx=damp(u.sx,vx,6.18,st);u.sz=damp(u.sz,vz,6.72,st);
+      u.px=mid(p);u.py=p.y;u.pz=p.z||0;u.range=hypot(dx,dz);
+      u.air=damp(u.air,!p.grounded&&p.y>b.y+.7?1:0,1.38,st);
+      u.fast=damp(u.fast,abs(vx)>4.6?1:0,1.54,st);
+      u.drift=damp(u.drift,abs(vz)>1.4?1:0,2.26,st);
+      u.still=damp(u.still,abs(vx)<1.46&&abs(vz)<.91&&p.grounded?1:0,1.79,st);
+      u.turn=dx*b.facing< -1.117?min(1,u.turn+st):0;
+      u.focus=dx;
+      const d=under(mid(b)+b.facing*2.22,2.172);
+      if(d&&d.flow>.53&&b.state==='patrol'){
+        if(!u.evade)track(b,'evade',loc(b),'valve');
+        u.evade=.33;u.safe=cap(b,d.x+(mid(b)>d.x?1:-1)*4.1)
+      }
+    }
+    function face(b,u){
+      if(abs(u.focus)>.258&&(u.focus*b.facing>=0||u.turn>.09||abs(u.focus)>3.28)){
+        b.facing=sign(u.focus)||b.facing
+      }
+    }
+    // Utility scores have overlapping ranges. The two previous choices
+    // lose weight so repeating the same dodge isn't a complete strategy.
+    function choose(b,u){
+      const a=b.phase,n=u.number,far=clamp((u.range-3.2)*.195,0,1);
+      if(!n){
+        if(a===1)return ['vault','opening'];
+        if(a===2)return ['breath','broken exhaust'];
+        return ['rain','broken governor']
+      }
+      let move='vault',why='distance',high=-1e5;
+      function rate(name,v,reason){
+        v-=u.prior===name?4.2:u.previous===name?.48:0;
+        if(v>high){move=name;high=v;why=reason}
+      }
+      rate('vault',.8+1.6*far+u.fast*.92+u.air*.36,'cut off a run');
+      // If the player camps at the gate, don't keep leaping vertically
+      // against a hard stop. A long heel wave can reach the entry.
+      const edge=abs(cap(b,mid(b)+b.facing*1.29)-mid(b))<.83;
+      if(u.range<6.16||edge&&a===1)rate('heel',.72+(1-far)*1.15+.68*(1-u.air)+.54*u.fast,
+        u.range<6.16?'close quarters':'break a siege');
+      if(a>=2){
+        const nearWall=abs(cap(b,mid(b)+b.facing*3.21)-mid(b))<1.492;
+        // A wet pump must purge before it can fire normally. A
+        // carrier's spill now buys a predictable window rather than
+        // expiring unused while he cycles the close-range attacks.
+        const purge=b.chill75>1.076&&u.prior!=='breath';
+        rate('breath',1.21+far+u.air*2.9+u.fast*.61+(purge?3.287:0),purge?'purge the pump':'catch a jump');
+        if(!nearWall)rate('ram',1.31+.325*far+u.still*1.53+min(1,u.shots*.51)+.55*+(a===3)-.78*u.air,'dislodge a shooter');
+        if(a===3)rate('rain',1.68+1.3*u.drift+u.still*.84+.601*far,'close a lane')
+      }
+
+      return [move,why]
+    }
+    function aim(b,u){
+      const f=u.dir,at=mid(b),lead=clamp(u.sx*.213,-1.286,1.286);
+      const run=u.plan==='ram';
+      const reach=run?7.816:5.492;
+      const dx=clamp(f*(u.px-at+lead)+(run?1.525:0),0,reach);
+      u.x=cap(b,at+f*dx);
+      u.end=u.x;
+      u.z=clamp(u.pz+u.sz*.137,-.999,.999);
+      if(u.plan==='heel')u.x=at+f*1.163;
+      if(u.plan==='breath'||u.plan==='rain')u.x=clamp(u.px+lead,94.86,121.071);
+      u.head=clamp(u.py-b.y,0,3.842);
+    }
+    function lock(b,u){
+      if(u.lock)return;
+      u.lock=true;u.lockAt=u.age;u.lastShot=0;
+      if(u.plan==='breath'){
+        const count=b.phase===3?3:2,loft=u.air>.296||u.head>1.111;
+        for(let j=0;j<count;j++){
+          const lift=loft?j===0:j===1;
+          const side=abs(u.z)>.184?sign(u.z):1;
+          let lane=clamp(u.z+(j===2?-.68*side:j===1?-.16*side:0),-1.05,1.05);
+          // This is a snapshot, not a handle on the current player.
+          u.breath.push({x:u.x,z:lane,h:lift?min(3.18,1.992+.62*u.head):j===0?.721:.51})
+        }
+      }
+      if(u.plan==='rain')mark(b,u);
+      track(b,'lock',[u.x,b.y,u.z],u.reason)
+    }
+    function begin(b,u,plan,reason){
+      const ph=b.phase;
+      const span=plan==='vault'?[0,1.023,.923,.839][ph]:
+        plan==='heel'?.793:plan==='ram'?(ph===3?.954:1.066):plan==='rain'?1.266:ph===3?.886:.966;
+      b.attackCount++;u.number++;u.previous=u.prior;u.prior=u.plan=plan;
+      u.reason=reason;u.at=u.age=0;u.lock=false;u.span=span;
+      u.breath.length=0;u.marks.length=0;u.drenched=false;u.slip=0;
+      u.dir=b.facing;u.tilt=0;u.ready=0;
+      u.wind=plan==='vault'?(.892+ph*.042):plan==='ram'?.641:plan==='rain'?.994:plan==='breath'?.533:.538;
+      aim(b,u);
+      _startBossWindup(b,span76[plan],span);
+      u.last=b.state;
+      track(b,'cue',loc(b),reason)
+    }
+    function rest(b,u,span,plan){
+      u.plan='';u.age=0;u.lock=false;u.drenched=false;u.slip=0;u.marks.length=u.breath.length=0;
+      u.ready=0;u.heat=max(0,u.heat-.233);
+      u.guard=max(u.guard,.646);u.hits=u.plate=0;
+      // A cornered draught engine needs space to gather speed. Back
+      // away facing the opponent, but never back into open steam.
+      const gap=abs(u.focus),room=abs(cap(b,mid(b)-b.facing*2.16)-mid(b));
+      const close=gap<5.839||abs(cap(b,mid(b)+b.facing*4.286)-mid(b))<2.496;
+      u.give=0;
+      if(b.phase===1&&gap>6.16&&room>1.58&&u.prior==='heel'){
+        u.give=span*.96;track(b,'evade',loc(b),'load the next leap')
+      }
+      if(b.phase>1&&close&&room>1.59&&
+         (b.state==='roar'||u.prior==='breath'||u.prior==='rain'||u.prior==='heel'&&u.still>.5)){
+         u.give=span*.96;track(b,'evade',loc(b),'make room')
+      }
+      clockOf(b,'patrol',span)
+    }
+    function open(b,u,span,reason){
+      if(b.defeated||b.state==='roar')return;
+      u.plate=0;u.hits=0;u.guard=span+.386;u.drenched=false;
+      u.lock=false;u.ready=0;b.vx=0;b.vulnerableStomp=true;
+      clockOf(b,'stunned',span);
+      const a=loc(b,2.163);a[0]+=b.facing*.621;
+      _burst('smoke',a,7,{speed:1.821,scale:.826,color:[.664,.856,.916,.563]});
+      Events.emit('boss:open',{pos:a,dur:span,phase:b.phase,reason})
+    }
+    function close(b,u,dt){
+      face(b,u);
+      const speed=[0,2.6,3.43,4.22][b.phase],r=abs(u.focus);
+      const braking=abs(b.vx)*.157;
+      const gap=2.813+(u.plate?.62:0)+braking;
+      let target=(r>gap?b.facing*speed:0);
+      if(u.give>0){
+        u.give=max(0,u.give-dt);
+        if(r>(b.phase===1?15.8:6.32)||under(mid(b)-b.facing*1.76,1.67)||u.focus*b.facing<-.1)u.give=0;
+        else target=-b.facing*speed*.887
+      }
+      if(u.evade>0){
+        const retreat=clamp((u.safe-mid(b))*2.48,-speed,speed);
+        if(abs(retreat)>.41&&abs(u.focus)>2.35)target=retreat
+      }
+      if(r<2.052&&r>.15&&!u.evade&&!u.give&&u.focus*b.facing>0)target=-b.facing*min(speed*.48,.71+(2.052-r)*1.9);
+      if(u.range<2.6&&abs(cap(b,mid(b)+b.facing*2.3)-mid(b))<.313)target=-1.23*b.facing;
+      b.vx=damp(b.vx,target,target*b.vx<0?9.34:6.13,dt);
+      if(b.stateTimer<=0&&b.grounded){
+        const q=choose(b,u);begin(b,u,q[0],q[1])
+      }
+    }
+
+    // A marked crosshead uses real overhead masonry if there is any
+    // left. Once the ceiling is gone, the same hoist drops an iron die.
+    // The two danger areas are fixed BEFORE release. Stepping away, opening
+    // the adjacent valve or striking Krag out of the attack all work.
+    function mark(b,u){
+      const deck=State.level;
+      let used=null,home=clamp(u.x,96.42,120.81);
+      const axis=home<mid(b)?1:-1;
+      for(let i=0;i<2;i++){
+        let x=home+i*axis*2.347,z=clamp(u.z*(i?-.62:.842),-.961,.961);
+        if(i&&abs(x-mid(b))<2.171)x=home-axis*2.46;
+        x=clamp(x,94.67,121.01);
+        let br=null,diff=1.18;
+        for(let k of deck.destructibles){
+          if(!k.intact||k===used||!k.id?.startsWith('boss_slab'))continue;
+          const span=abs(k.x+k.w*.5-x);
+          if(span>=diff||abs(k.x+k.w*.5-mid(b))<1.837)continue;
+          br=k;diff=span
+        }
+        if(br){used=br;x=br.x+br.w*.5;z*=.746}
+        if(i&&abs(x-u.marks[0].x)<1.671){
+          br=null;const a=u.marks[0].x;
+          x=clamp(a+(a>118.56?-1:a<97.2?1:-axis)*2.472,94.67,121.01)
+        }
+        const m={i,x,z,slab:br,start:br?br.y+.375:7.087,age:0,lag:.024+.424*i,
+          y:0,old:0,vy:0,fall:false,hit:false,done:false,wet:false,fade:0,r:.488};
+        m.y=m.old=m.start;u.marks.push(m);
+        track(b,'marker',[x,2,z],br?'slab':'die')
+      }
+    }
+    function breakBlock(d,at,v){
+      if(!d||d.intact===false)return;
+      const phys=_physics();
+      for(let i=0;i<4&&d.intact!==false;i++){
+        if(phys?.fractureBlock)phys.fractureBlock(d,at,v);else d.intact=false
+      }
+    }
+    function headroom(b,u,dt){
+      if(b.state!=='leap'||b.y+b.h+max(0,b.vy)*dt<6.476)return;
+      // Sweep the entire leading shoulder. Breaking only the slab over
+      // the muzzle leaves the next one to zero horizontal speed mid-arc.
+      const x=b.x+min(0,b.vx*dt)-.042,end=b.x+b.w+max(0,b.vx*dt)+.042;
+      let count=0;
+      for(let d of State.level.destructibles){
+        if(d.intact===false||!d.id?.startsWith('boss_slab')||d.x>=end||d.x+d.w<=x)continue;
+        if(b.y>d.y+d.h+.02||b.y+b.h+max(0,b.vy)*dt<d.y-.029)continue;
+        const p=[clamp(mid(b),d.x+.117,d.x+d.w-.117),d.y+.086,0];
+        breakBlock(d,p,[b.vx*.88,max(2.9,b.vy*.581),.314]);
+        if(d.intact===false){
+          track(b,'rupture',p,'shoulder');u.slabs++;count++
+        }
+      }
+      if(count){
+        u.force=.718;u.rumble=.76;
+        fx('iron',loc(b,3.32),.539,.739,.164)
+      }
+    }
+    function droplets(b,m,x,y,z){
+      const pt=[x,y,z];m.wet=true;
+      _burst('puddle_splash',pt,9,{speed:3.717,scale:.762});
+      _burst('smoke',pt,11,{speed:2.987,scale:.778,color:[.637,.83,.96,.78]});
+      fx('quench',pt,.536,1.091);track(b,'douse',pt,'fall')
+    }
+    function floorAt(x,z){
+      const d=SDR.City.bedAt(x,z,2.256,1.632);
+      return d?d.y+d.h:2
+    }
+    function drops(b,u,p,dt){
+      let done=true;
+      for(let m of u.marks){
+        if(m.done){m.fade=max(0,m.fade-dt);continue}
+        done=false;m.age+=dt;
+        if(!m.fall){
+          if(u.at<m.lag)continue;
+          m.fall=true;m.age=0;m.vy=-1.652;
+          const q=[m.x,m.y,m.z];
+          if(m.slab?.intact)breakBlock(m.slab,q,[.26,-3.618,.369]);
+          _burst('spark',q,6,{speed:2.21,scale:.726});
+          fx('chain',q,.387,1.156);
+          track(b,'drop',q,m.slab?'slab':'die')
+        }
+        m.old=m.y;m.vy=max(-19,m.vy-26.87*dt);
+        m.y+=m.vy*dt;
+        const h=floorAt(m.x,m.z);
+        if(!m.wet&&(m.y<5.52&&under(m.x,1.58)||m.y<h+.816&&wet(m.x,h,m.z)>.391))
+           droplets(b,m,m.x,m.y,m.z);
+        if(!m.hit&&!m.wet&&p&&!p.dead&&m.old+.405>p.y&&m.y-.432<p.y+p.h&&
+            abs(mid(p)-m.x)<p.w*.5+.435&&abs((p.z||0)-m.z)<.826){
+          m.hit=true;_damagePlayer(mid(p)>m.x?1:-1)
+        }
+        if(m.y>h+.428)continue;
+        m.y=h+.428;m.done=true;m.fade=.287;
+        const a=[m.x,h+.069,m.z],dry=!m.wet;
+        u.rumble=.38;
+        _radialImpulse(a,1.967,6.65);
+        _burst(dry?'spark':'puddle_splash',a,12,{speed:dry?4.86:2.9,scale:.814});
+        _burst(dry?'mortar_dust':'smoke',a,dry?8:5,{speed:1.65,scale:.684});
+        for(let k=-1;k<=1;k++)_debris({mesh:'shard_'+(k+m.i+2),material:dry?'basalt':'bridge_iron',
+          pos:[m.x+.21*k,h+.265,m.z],vel:[2.419*k,2.67+.723*k,1.7-1.21*k*k],
+          scale:[.137,.185,.167],angVel:[1.4+6.84*k,3.28,2.44*k],maxAge:2.526,fractureFace:.731});
+        const bed=SDR.City.bedAt(m.x,m.z,h+.105,h-.256);
+        if(bed?.type==='bridge')bed.bendV=(bed.bendV||0)-.792;
+        if(dry&&bed)SDR.City.scorch(a,[0,1,0],bed.material||'bridge_iron',.684,'wake',bed,'boss');
+        fx('iron',a,.645,dry?.711:.846);
+        track(b,'impact',a,dry?'hot':'quenched');
+        // No damage from a decorative shard. Only the intact falling
+        // mass, above, or a genuine contact with glowing plate can burn.
+      }
+      return done
+    }
+    function wave(b,u){
+      const a=mid(b)+b.facing*1.024,dir=b.facing;
+      const s={x:a,y:floorAt(a,0),z:0,vx:dir*(b.phase===3?11.23:9.44),
+        w:.824,h:.664,age:0,maxAge:1.193,phase:b.phase,heel:true};
+      _shockwaves.push(s);u.rumble=.65;u.force=1;u.impact=1;
+      const p=[a,s.y+.043,.128];
+      _burst('spark',p,14,{speed:3.7,scale:.731});_burst('mortar_dust',p,9,{speed:1.92,scale:.855});
+      _radialImpulse(p,2.85,7.54);fx('iron',p,.716,.76);
+      Events.emit('vault:stride',{pos:p,heavy:true});track(b,'step',p,'heel')
+    }
+    function stopWave(sw){
+      const {x,z}=sw,c=SDR.City,jet=under(x,1.165);
+      // The wave travels along the actual moving deck. A wet tile boils
+      // where the front touches it; never consume water along the whole
+      // route on the frame of the initial impact.
+      const bed=c.bedAt(x,z,2.231,1.583);
+      if(!bed)return true;
+      sw.y=bed.y+bed.h;
+      const pool=!jet&&c.slicks?.length&&c.soak(x,sw.y,z,.182)>.531;
+      if(!jet&&!pool){
+        if(bed.type==='bridge'&&bed!==sw.tile){
+          sw.tile=bed;
+          bed.bendV=(bed.bendV||0)-(.269+.059*sw.phase)*(1.-.432*sw.age/sw.maxAge);
+          // Only the passing crest can knock a worker off its feet.
+          // A load stays strapped on unless Dario dislodges it himself.
+          c.startle([x,sw.y+.273,z],1.74,'boss','slam')
+        }
+        for(const e of State.enemies){
+          if(!e.alive||!e.arenaSpawned||!e.grounded||sw.nudge?.has(e)||e.state!=='patrol'||
+             abs(e.y-sw.y)>.24||abs(x-mid(e))>.43+e.w*.36)continue;
+          (sw.nudge??=new Set()).add(e);e.vy=3.735;e.vx+=sign(sw.vx)*1.214;e.grounded=false;
+          track(State.boss,'lift',[mid(e),e.y,e.z||0],'wave')
+        }
+        return false
+      }
+      if(pool)c.scorch([x,sw.y+.027,z],[0,1,0],bed.material||'bridge_iron',.964,'wake',bed,'boss');
+      const a=[x,sw.y+.263,z];
+      _burst('smoke',a,9,{speed:2.135,scale:.779,color:[.723,.851,.9,.639]});
+      _burst('puddle_splash',a,9,{speed:3.12,scale:.724});
+      fx('quench',a,.512,.837);track(State.boss,'douse',a,jet?'wave':'pool');
+      return true
+    }
+    function jump(b,u){
+      // Fix the endpoint at lock. Solve against the semi-implicit update,
+      // not a per-frame target. Use a whole number of simulation steps.
+      let vy=[0,14.61,15.49,16.31][b.phase];
+      const n=Math.round(120*vy/(-BOSS_GRAVITY)-1);
+      const time=n/60;
+      b.vy=(-BOSS_GRAVITY)*(n+1)/120;
+      b.vx=(u.x-mid(b))/time;u.flight=time;b.grounded=false;
+      clockOf(b,'leap',time);
+      _burst('mortar_dust',loc(b),9,{speed:3.588,scale:1.08});
+      u.force=.693;u.heat=min(1,u.heat+.139);
+      fx('boot',loc(b),.327,.612)
+    }
+    function land(b){
+      const u=init(b);
+      if(b.state!=='leap')return;
+      b.vx=0;u.impact=1;u.force=1;u.rumble=1;
+      clockOf(b,'slam',.236);
+      _executeBossSlamImpact(b,State.level.bossArena)
+    }
+    function flame(b,u,dt){
+      b.vx=0;b.breathShotTimer-=dt;
+      if(b.breathShotsLeft>0&&b.breathShotTimer<=0){
+        const j=(b.phase===3?3:2)-b.breathShotsLeft;
+        const aim=u.breath[j];
+        u.pulse=1;u.lastShot=j;
+        if(!SDR.Crew.ventShot(b)){
+          b.vent75=0;
+          _fireBossFlame(b,j===0?-1.03:.824,1+j*.077,aim);
+          u.heat=min(1,u.heat+.22)
+        }else{u.steam=1;u.heat*=.29}
+        b.breathShotsLeft--;
+        b.breathShotTimer=b.phase===3?.277:.351
+      }
+      if(b.stateTimer<=0)open(b,u,b.phase===3?1.195:1.41,'exhaust')
+    }
+    function skid(b,u,cold,why){
+      if(b.state!=='ram')return;
+      u.crash=1;u.impact=.621;u.rumble=.611;u.slip=cold?1:.3;
+      const a=loc(b);a[0]+=b.facing*.82;
+      _burst(cold?'puddle_splash':'spark',a,12,{speed:3.86,scale:.872});
+      if(cold){
+        u.steam=1;u.heat*=.14;
+        _burst('smoke',a,13,{speed:2.492,scale:.862,color:[.616,.856,.99,.762]})
+      }
+      _radialImpulse(a,2.411,6.325);
+      fx(cold?'wet':'iron',a,.544,cold?.664:.728);
+      b.vx=clamp(b.vx,-6.721,6.721);
+      clockOf(b,'skid',cold?.427:.264);
+      track(b,'skid',a,why)
+    }
+    function ram(b,u,dt){
+      const left=(u.end-mid(b))*u.dir;
+      const slick=wet(mid(b)+u.dir*.65,b.y,0);
+      b.facing=u.dir;
+      const fast=(b.phase===3?10.37:9.216);
+      b.vx=u.dir*min(fast,max(0,b.vx*u.dir)+dt*32.17);
+      u.trail-=dt;
+      if(u.trail<=0){
+        const a=loc(b,.059);a[0]-=u.dir*.917;
+        u.trail=.061;
+        _burst(slick>.17?'puddle_splash':'spark',a,4,{speed:1.713,scale:.611});
+        _burst('mortar_dust',a,2,{speed:2.46,scale:.511})
+      }
+      const wetBoot=b.chill75>0&&u.discharge>.001;
+      if(slick>.315||wetBoot||u.drenched){
+        skid(b,u,true,'wet deck');return
+      }
+      if(left<.639||b.stateTimer<=0||abs(b.hitWall)>0)skid(b,u,false,'brake')
+    }
+    function tell(b,u,dt){
+      b.vx=damp(b.vx,0,14.81,dt);
+      if(abs(b.vx)<.019)b.vx=0;
+      if(!u.lock){
+        if(u.at<.192){face(b,u);u.dir=b.facing}
+        aim(b,u);if(b.stateTimer<=u.wind)lock(b,u)
+      }
+      b.facing=u.dir;
+      if((u.plan==='ram'||u.plan==='heel')&&b.stateTimer<.53&&!u.ready){
+        u.ready=1;let a=loc(b);a[0]-=b.facing*.704;a[2]=.591;
+        fx('boot',a,.539,.717);
+        _burst('spark',a,8,{speed:2.5,scale:.842});
+        track(b,'step',a,'scrape')
+      }
+      if(b.stateTimer>0)return;
+      if(!u.lock)lock(b,u);
+      switch(u.plan){
+        case 'vault':jump(b,u);break;
+        case 'heel':clockOf(b,'stamp',.267);wave(b,u);break;
+        case 'breath':
+          clockOf(b,'breath',b.phase===3?1.067:.931);
+          b.breathShotsLeft=b.phase===3?3:2;b.breathShotTimer=0;
+          break;
+        case 'rain':
+          clockOf(b,'rain',1.218);u.impact=1;u.rumble=.662;
+          fx('iron',loc(b),.696,.706);fx('chain',loc(b,2.16),.437,.722);
+          _burst('spark',loc(b),9,{speed:3.73,scale:.742});break;
+        case 'ram':
+          clockOf(b,'ram',1.134);u.trail=0;b.vx=1.7*u.dir;
+          track(b,'charge',loc(b),'locked');
+          fx('chain',loc(b),.537,.819);break
+      }
+    }
+
+    function cycle(b,p,dt){
+      const u=init(b);
+      if(u.round!==b.phase&&b.state==='roar')phase(b);
+      if(u.last!==b.state){
+        u.at=0;u.last=b.state;u.span=max(.018,b.stateTimer);
+        // Restore a running wind-up from a checkpoint or preview.
+        for(const k in span76)if(span76[k]===b.state&&u.plan!==k){
+          u.plan=k;u.prior=k;u.number=max(1,u.number);u.dir=b.facing;
+          u.lock=false;u.wind=.46;u.age=0;
+          b.windupSpan=b.windupDur=b.stateTimer
+        }
+      }
+      const wasCold=b.chill75>0;
+      SDR.Crew.furnaceFeet(b,dt);
+      if(!wasCold&&b.chill75>0){
+        u.vent=1;u.heat*=.24;u.discharge=.356;u.steam=1;
+        if(b.state==='ram'||b.state==='ram_ready')u.drenched=true
+      }
+      observe(b,u,p,dt);
+      b.vulnerableStomp=b.state==='stunned';
+      b.stateTimer-=dt;u.at+=dt;u.age+=dt;
+      u.evade=max(0,u.evade-dt);u.glance=max(0,u.glance-dt);
+      u.guard=max(0,u.guard-dt);u.plate=max(0,u.plate-dt);u.burst=max(0,u.burst-dt);u.block=max(0,u.block-dt);
+      u.shots=max(0,u.shots-dt*.322);u.trail=max(-1,u.trail);
+      u.quiver=max(0,u.quiver-dt*5.62);u.discharge=max(0,(u.discharge||0)-dt);
+      u.steam=max(0,u.steam-dt*1.13);u.rumble=max(0,u.rumble-dt*2.94);
+      u.vent=max(0,u.vent-dt);u.impact=max(0,u.impact-dt*4.129);
+      u.hurt=max(0,u.hurt-dt*3.212);u.crash=max(0,u.crash-dt*2.643);
+      u.force=max(0,u.force-dt*3.114);u.anger=max(0,u.anger-dt*.742);
+      u.pulse=max(0,(u.pulse||0)-dt*5.887);
+      u.heat=max(0,u.heat-dt*(.047+.471*+(b.state==='stunned')));
+      _updateBossFx(b,State.level.bossArena,dt);
+      const s=b.state,expired=b.stateTimer<=0;
+      if(s==='roar'||s==='hurt'){
+        // Recoil, find the player over the broken shoulder, vent the
+        // pressure while straightening, then set the next stance.
+        if(s==='roar'&&b.phase>1){
+          if(u.at>.132&&u.at<.838)face(b,u);
+          if(u.relief&&u.at>(b.phase===2?.426:.544)){
+            u.relief=false;u.pulse=1;u.force=.762;u.rumble=.68;
+            const p=loc(b,2.396),chilled=b.chill75>0;
+            p[0]-=.626*b.facing;p[2]=.154;
+            _burst('smoke',p,8,{speed:3.366,scale:.782,color:[.675,.727,.76,.553]});
+            if(!chilled)_burst('spark',p,10,{speed:3.846,scale:.923});
+            fx(chilled?'quench':'chain',p,.369,b.phase===2?.671:.881);
+            track(b,'vent',p,chilled?'steam':'pressure')
+          }
+        }
+        b.vx=damp(b.vx,0,s==='hurt'?7.68:11.28,dt);
+        if(expired)rest(b,u,s==='roar'?.61:b.phase===3?.54:.78);
+      }else if(s==='patrol'){close(b,u,dt)}
+      else if(s===span76[u.plan])tell(b,u,dt);
+      else if(s==='leap'){
+        if(b.grounded&&b.vy<=0)land(b)
+      }else if(s==='slam'||s==='stamp'){
+        b.vx=0;if(expired)open(b,u,s==='stamp'?1.448:b.phase===3?1.524:b.phase===2?1.715:2.037,s)
+      }else if(s==='stunned'){
+        b.vx=0;
+        if(expired){
+          b.vulnerableStomp=false;
+          rest(b,u,b.phase===3?.645:b.phase===2?.918:1.046)
+        }
+      }else if(s==='breath')flame(b,u,dt);
+      else if(s==='ram')ram(b,u,dt);
+      else if(s==='skid'){
+        b.vx=damp(b.vx,0,u.slip>.6?7.56:13.97,dt);
+        if(expired){open(b,u,u.slip>.6?2.059:1.417,'braking');u.drenched=false}
+      }else if(s==='rain'){
+        b.vx=0;
+        if(drops(b,u,p,dt)&&expired)open(b,u,1.486,'overheat');
+        if(b.stateTimer<-.84){u.marks.length=0;open(b,u,1.486,'exhaust')}
+      }else rest(b,u,.681)
+    }
+    function height(b){
+      const s=b.state,t=b.temper?.at||0;
+      if(s==='ram_ready')return b.h-1.285*ease(.184,.683,t);
+      if(s==='ram'||s==='skid')return 2.313;
+      // The heel tucks as the boot hits. Clearing the bent shoulder on
+      // the last tick before recovery is a dodge, not a hidden tall wall.
+      if(s==='stamp')return b.h-1.046*ease(.026,.202,t);
+      if(s==='slam')return 2.714-.225*ease(.031,.154,t);
+      if(s==='stunned')return 2.489;
+      return b.h
+    }
+    return {init,clear,cancel,cycle,phase,strike,headroom,land,stopWave,height}
+  })();
+
   function _updateBossIntro(dt) {
     const boss=State.boss;
     if(!boss){Engine.setMode('playing');return}
@@ -42854,6 +43974,7 @@ W.drawChannels=gl=>{
       return false;
     }
     if (cause === 'fireball' && boss.hurtCooldown > 0) return false;
+    if(!Iron.strike(boss,cause,hitPos))return false;
 
     const dmg = Math.max(1, amount | 0);
     boss.hp = Math.max(0, boss.hp - dmg);
@@ -42884,7 +44005,8 @@ W.drawChannels=gl=>{
     } else {
       Engine.triggerHitstop(0.02);
       _addShake(0.24);
-      boss.vx *= 0.25;
+      // Impact can stop a walk, not move an already promised touchdown.
+      if(boss.state!=='leap'&&boss.state!=='ram')boss.vx*=.25;
       _burst('spark', pos, 6, { speed: 5.0, color: [1.0, 0.6, 0.25, 1.0], emissive: 1.6 });
     }
 
@@ -42902,6 +44024,7 @@ W.drawChannels=gl=>{
       boss.state = 'roar';
       boss.stateTimer = 1.4;
       boss.phaseGuard = 1.4;
+      Iron.phase(boss);
       _bossQuake = 1.3;
       _bossQuakeStep = 0;
       boss.vulnerableStomp = false;
@@ -42988,56 +44111,24 @@ W.drawChannels=gl=>{
       });
     }
 
-    // Shatter 1 overhead destructible in arena (if any) or rain falling basalt slag debris
-    const lvl = State.level;
-    const phys = _physics();
-    let shatteredOverhead = false;
-    if (lvl && lvl.destructibles && arena) {
-      const aMin = arena.xMin !== undefined ? arena.xMin : 94;
-      const aMax = arena.xMax !== undefined ? arena.xMax : 138;
-      for (let i = 0; i < lvl.destructibles.length; i++) {
-        const d = lvl.destructibles[i];
-        if (!d || d.intact === false) continue;
-        if (d.x >= aMin && d.x <= aMax && d.y > fy + 2.5) {
-          if (phys && typeof phys.fractureBlock === 'function') {
-            phys.fractureBlock(d, [d.x + 0.5, d.y + 0.5, 0], [_rng.range(-2, 2), -4.0, 0]);
-          } else {
-            d.intact = false;
-          }
-          shatteredOverhead = true;
-          break;
-        }
-      }
-    }
-
-    if (!shatteredOverhead) {
-      // Dislodge dramatic falling RBD basalt slag boulders from cavern ceiling
-      for (let k = 0; k < 3; k++) {
-        _debris({
-          pos: [cx + _rng.range(-5.5, 5.5), fy + _rng.range(7.5, 10.5), _rng.range(-0.6, 0.6)],
-          vel: [_rng.range(-1.8, 1.8), _rng.range(-4.5, -2.0), _rng.range(-0.5, 0.5)],
-          angVel: [_rng.range(-6, 6), _rng.range(-6, 6), _rng.range(-6, 6)],
-          scale: [_rng.range(0.35, 0.58), _rng.range(0.32, 0.52), _rng.range(0.35, 0.55)],
-          mesh: 'shard_' + (k % 6),
-          material: 'basalt',
-          fractureFace: 0.7,
-          maxAge: 6.0
-        });
-      }
-    }
-
+    // Only touched slabs fracture. Joints and loose props feel the
+    // travelling front via Physics.groundWave, not a remote explosion.
     // Phase 2 & 3: Drop a Foundry crash courier (Rivetback) onto the bridge for shell counterplay!
     if (boss.phase >= 2 && arena) {
       _spawnArenaFoundryRivetback(arena, boss);
     }
   }
 
-  function _fireBossFlame(boss, vyOffset, speedMult) {
+  function _fireBossFlame(boss, vyOffset, speedMult, aim) {
     const dir = boss.facing < 0 ? -1 : 1;
     const mx = boss.x + boss.w * 0.5 + dir * (boss.w * 0.52);
     const my = boss.y + boss.h * 0.59;
     const mz = boss.z || 0;
     const spd = (boss.phase === 3 ? 11.4 : 9.6) * (speedMult || 1.0);
+    const path=aim?M.clamp(Math.abs(aim.x-mx)/spd,.286,1.296):1;
+    // Muzzle lift and target elevation are both in world metres.
+    const fwd=aim?M.clamp((aim.h+boss.y-my-boss.h*.03)/path,-4.286,2.787):(vyOffset||0)-(vyOffset<0?.924:.117);
+    const sweep=aim?M.clamp((aim.z-mz)/path,-2.02,2.02):0;
 
     State.projectiles.push({
       active: true,
@@ -43048,8 +44139,8 @@ W.drawChannels=gl=>{
       y: my,
       z: mz,
       vx: dir * spd,
-      vy: (vyOffset||0)-(vyOffset<0?.924:.117),
-      vz: M.clamp(((State.player?.z||0)-mz)*.691,-.833,.833),
+      vy: fwd,
+      vz: sweep,
       r: 0.42,
       age: 0,
       maxAge: 3.6,
@@ -43067,6 +44158,7 @@ W.drawChannels=gl=>{
     const arena = lvl && lvl.bossArena;
     if (!boss || boss.defeated) return;
 
+    Iron.cancel(boss,true);
     boss.defeated = true;
     boss.hp = 0;
     boss.state = 'falling';
@@ -43077,9 +44169,28 @@ W.drawChannels=gl=>{
     // A combat win leaves a route for the player. The impact instead
     // sends the heavy shell up and over the back edge of the intact deck.
     boss.overRail = cause !== 'axe';
+    boss.flankPlate=null;
+    if(boss.overRail&&boss.grounded){
+      const x=boss.x+boss.w*.5;
+      const plate=SDR.City.bedAt(x,0,boss.y+.174,boss.y-.267);
+      if(plate?.type==='bridge'){
+        boss.flankPlate=plate;boss.onPlatform=plate;plate.bendV=(plate.bendV||0)-.84;
+        boss.fallDelay=.218;boss.state='stagger'
+      }
+    }
+    // The blast knocks the remaining couriers into their shells.
+    // A completed fight cannot be undone by a returning sliding shell.
+    for(const e of State.enemies){
+      if(!e.alive||!e.arenaSpawned||e.type!=='rivetback')continue;
+      const x=e.x+e.w*.5;
+      e.state='shell_idle';e.h=.78;e.shellSpeed=0;e.vy=3.879;e.grounded=false;
+      e.vx=x<boss.x+boss.w*.5?-3.51:3.51;
+      e.shellWakeTimer=6.5;e.retired76=true;
+      _burst('mortar_dust',[x,e.y+.126,e.z||0],5,{speed:2.47,scale:.693})
+    }
     if (arena){arena.pull=arena.lastPull=0;arena.severed=false}
-    boss.vy = boss.overRail ? 6.24 : 2.6;
-    boss.vz = boss.overRail ? -16.7 : 0;
+    boss.vy = boss.overRail ? (boss.fallDelay?0:6.24) : 2.6;
+    boss.vz = boss.overRail&&!boss.fallDelay ? -16.7 : 0;
     boss.vulnerableStomp = false;
 
     if (arena) {
@@ -43240,7 +44351,7 @@ W.drawChannels=gl=>{
     boss.windupDur = dur;
     boss.vx *= .876;
     _windupFx = 0;
-    Events.emit('boss:windup', { kind: state === 'fire_charge' ? 'flame' : 'slam', dur: dur, phase: boss.phase, pos: [boss.x + boss.w * 0.5, boss.y + 1.5, 0] });
+    Events.emit('boss:windup', { kind: state === 'fire_charge' ? 'flame' : boss.temper?.plan==='vault'?'slam':boss.temper?.plan||'slam', dur: dur, phase: boss.phase, pos: [boss.x + boss.w * 0.5, boss.y + 1.5, 0] });
   }
 
   function _updateBoss(dt) {
@@ -43283,11 +44394,19 @@ W.drawChannels=gl=>{
       boss.finalClock=(boss.finalClock||0)+dt;
       if(!boss.active)return;
       boss.releaseTime=(boss.releaseTime||0)+dt;
-      if(boss.releaseTime<boss.fallDelay){
+      if(boss.releaseTime<boss.fallDelay&&(!boss.overRail||!boss.flankPlate?.collapsed)){
         boss.state='stagger';
         const shoe=boss.flankPlate;
         boss.y=shoe?shoe.y+shoe.h:arena.floorY;
         return;
+      }
+      if(boss.state==='stagger'&&boss.overRail){
+        const pos=[boss.x+boss.w*.5,boss.y+.994,boss.z||0];
+        boss.vy=6.24;boss.vz=-16.7;
+        _burst('spark',pos,17,{speed:5.684,scale:.917,color:[1.,.592,.23],emissive:2.1});
+        _radialImpulse(pos,3.616,8.91);
+        SDR.City.sound('quench',pos,.578,.618,{gap:.127});
+        Events.emit('iron:release',{pos,phase:boss.phase})
       }
       boss.state = 'falling';
       boss.grounded=false;boss.onPlatform=null;
@@ -43334,140 +44453,17 @@ W.drawChannels=gl=>{
       }
     }
 
-    // 4. Active 3-Phase Combat AI State Machine
-    const bcx = boss.x + boss.w * 0.5;
-    const pCx = p ? (p.x + p.w * 0.5) : bcx - 4;
-    const distToPlayer = pCx - bcx;
-    const absDist = Math.abs(distToPlayer);
-
-    SDR.Crew.furnaceFeet(boss,dt);
-    boss.stateTimer -= dt;
-    boss.vulnerableStomp = (boss.state === 'stunned');
-    _updateBossFx(boss, arena, dt);
-
-    if (boss.state === 'roar' || boss.state === 'hurt') {
-      boss.vx *= Math.max(0, 1 - dt * 8);
-      if (boss.stateTimer <= 0) {
-        boss.state = 'patrol';
-        boss.stateTimer = boss.phase === 3 ? 0.65 : (boss.phase === 2 ? 0.9 : 1.15);
-      }
-    } else if (boss.state === 'patrol') {
-      boss.facing = distToPlayer < 0 ? -1 : 1;
-      const moveSpd = boss.phase === 3 ? 4.4 : (boss.phase === 2 ? 3.4 : 2.6);
-      if (absDist > 2.4) {
-        boss.vx = M.damp(boss.vx, boss.facing * moveSpd, 6.0, dt);
-      } else {
-        boss.vx = M.damp(boss.vx, 0, 8.0, dt);
-      }
-
-      if (boss.stateTimer <= 0) {
-        boss.attackCount++;
-        const doFire = (boss.phase >= 2) && (boss.attackCount % 2 === 1);
-        if (doFire) {
-          _startBossWindup(boss, 'fire_charge', boss.phase === 3 ? 0.7 : 0.85);
-        } else {
-          _startBossWindup(boss, 'slam_windup', boss.phase === 3 ? 0.66 : (boss.phase === 2 ? 0.78 : 0.95));
-        }
-      }
-    } else if (boss.state === 'slam_windup') {
-      boss.facing = distToPlayer < 0 ? -1 : 1;
-      boss.vx=M.damp(boss.vx,0,14.8,dt);
-      if(Math.abs(boss.vx)<.02)boss.vx=0;
-      if (boss.stateTimer <= 0) {
-        // High leap toward player (creates thrilling sprint-under window toward the Release Axe!)
-        boss.state = 'leap';
-        boss.vy = boss.phase === 3 ? 16.8 : (boss.phase === 2 ? 15.6 : 14.5);
-        const targetVx = M.clamp(distToPlayer * 0.72, -6.2, 6.2);
-        boss.vx = targetVx;
-        boss.grounded = false;
-        _burst('mortar_dust', [bcx, boss.y + 0.1, boss.z], 12, { speed: 4.5, scale: 1.2 });
-      }
-    } else if (boss.state === 'leap') {
-      // Airborne until landing
-      if (boss.vy < 0 && boss.grounded) {
-        boss.state = 'slam';
-        boss.stateTimer = 0.25;
-        boss.vx = 0;
-        _executeBossSlamImpact(boss, arena);
-      }
-    } else if (boss.state === 'slam') {
-      boss.vx = 0;
-      if (boss.stateTimer <= 0) {
-        // Post-slam cooled-spike recovery window — telegraphed stomp opportunity!
-        boss.state = 'stunned';
-        boss.stateTimer = boss.phase === 3 ? 1.35 : (boss.phase === 2 ? 1.6 : 1.9);
-        boss.vulnerableStomp = true;
-        _burst('mortar_dust', [bcx, boss.y + boss.h * 0.9, boss.z], 10, { speed: 2.2, scale: 1.2 }); // steam off the cooled spikes
-        Events.emit('boss:open', { pos: [bcx, boss.y + boss.h, boss.z], dur: boss.stateTimer, phase: boss.phase });
-      }
-    } else if (boss.state === 'stunned') {
-      boss.vx = 0;
-      if (boss.stateTimer <= 0) {
-        boss.vulnerableStomp = false;
-        boss.state = 'patrol';
-        boss.stateTimer = boss.phase === 3 ? 0.65 : (boss.phase === 2 ? 0.9 : 1.15);
-      }
-    } else if (boss.state === 'fire_charge') {
-      boss.facing = distToPlayer < 0 ? -1 : 1;
-      boss.vx=M.damp(boss.vx,0,14.8,dt);
-      if(Math.abs(boss.vx)<.02)boss.vx=0;
-      if (boss.stateTimer <= 0) {
-        boss.state = 'breath';
-        boss.breathShotsLeft = boss.phase === 3 ? 3 : 2;
-        boss.breathShotTimer = 0;
-        boss.stateTimer = boss.phase === 3 ? 1.15 : 0.95;
-      }
-    } else if (boss.state === 'breath') {
-      boss.vx = 0;
-      boss.breathShotTimer -= dt;
-      if (boss.breathShotsLeft > 0 && boss.breathShotTimer <= 0) {
-        const shotIdx = (boss.phase === 3 ? 3 : 2) - boss.breathShotsLeft;
-        const vySpread = boss.phase === 3
-          ? (shotIdx === 0 ? -1.4 : (shotIdx === 1 ? 0.2 : 1.6))
-          : (shotIdx === 0 ? -1.0 : 0.8);
-        if(!SDR.Crew.ventShot(boss)){
-          boss.vent75=0;
-          _fireBossFlame(boss, vySpread, 1.0 + shotIdx * 0.06)
-        }
-        boss.breathShotsLeft--;
-        boss.breathShotTimer = boss.phase === 3 ? 0.26 : 0.34;
-      }
-      if (boss.stateTimer <= 0) {
-        boss.state = 'patrol';
-        boss.stateTimer = boss.phase === 3 ? 0.7 : 1.0;
-      }
-    }
-
+    // 4. Consider a move, set the tell, commit, recover.
+    const pCx=p?p.x+p.w*.5:boss.x;
+    Iron.cycle(boss,p,dt);
+    if(boss.defeated)return;
+    Iron.headroom(boss,boss.temper,dt);
     // Apply gravity & AABB collision for Krag Ironjaw
     const wasGrounded = boss.grounded;
     boss.vy = Math.max(-26.0, boss.vy + BOSS_GRAVITY * dt);
-    const bossUp = boss.vy;
-    _resolveEntityFallback(boss, dt);
-    // His leap smashes the stone slabs above the bridge instead of stopping under them
-    if (boss.state === 'leap' && bossUp > 0 && boss.hitHead && lvl.destructibles) {
-      const ph = _physics();
-      for (let i = 0; i < lvl.destructibles.length; i++) {
-        const d = lvl.destructibles[i];
-        if (!d || d.intact === false) continue;
-        if (!_aabbOverlap(boss.x - 0.05, boss.y + boss.h - 0.1, boss.w + 0.1, 0.4, d.x, d.y, d.w || 1, d.h || 1)) continue;
-        for (let n = 0; n < 4 && d.intact !== false; n++) {
-          if (ph && ph.fractureBlock) ph.fractureBlock(d, [d.x + (d.w || 1) * 0.5, d.y, 0], [boss.vx, 6.0, 0]);
-          else d.intact = false;
-        }
-      }
-      boss.vy = bossUp * 0.9;
-      boss.hitHead = false;
-      _addShake(0.4);
-    }
-
-    // Trigger slam immediately on landing from leap
-    if (boss.state === 'leap' && !wasGrounded && boss.grounded) {
-      boss.state = 'slam';
-      boss.stateTimer = 0.24;
-      boss.vx = 0;
-      _executeBossSlamImpact(boss, arena);
-    }
-
+    _resolveEntityFallback(boss,dt);
+    if(boss.state==='leap'&&!wasGrounded&&boss.grounded)Iron.land(boss);
+    const bcx=boss.x+boss.w*.5;
     // Keep Krag Ironjaw patrolling on his bridge span (never walks off before bridge collapse)
     if (boss.x < boss.patrolMin) {
       boss.x = boss.patrolMin;
@@ -43477,16 +44473,22 @@ W.drawChannels=gl=>{
       if (boss.vx > 0) boss.vx = 0;
     }
 
+    if(p?.fromCrown76>0){
+      p.fromCrown76=Math.max(0,p.fromCrown76-dt);
+      if(p.grounded||p.y>boss.y+boss.h||Math.abs(pCx-bcx)>boss.w*.5+p.w*.5)
+        p.fromCrown76=0;
+      else if(p.fromCrown76>0)return
+    }
     // 5. Player <-> Krag Ironjaw Contact Resolution
     if (p && !p.dead) {
-      if (_aabbOverlap(p.x + 0.06, p.y, p.w - 0.12, p.h - 0.05, boss.x + 0.18, boss.y, boss.w - 0.36, boss.h - 0.15)) {
+      if (_aabbOverlap(p.x + 0.06, p.y, p.w - 0.12, p.h - 0.05, boss.x + (boss.state==='ram'?.3735:.18), boss.y, boss.w - (boss.state==='ram'?.747:.36), Iron.height(boss)-.131)) {
       const stompingHead=crownStrike(p,boss);
         if (stompingHead && boss.vulnerableStomp) {
           // Stomp Krag Ironjaw's exposed head during post-slam cooled-spike recovery!
           p.y = boss.y+2.249;
           K.launch(p,18.30);
           p.vx = (pCx < bcx ? -6.5 : 6.5);
-          p.stompTimer = 0.16;
+          p.stompTimer=.16;p.fromCrown76=.263;
           _burst('stomp_ring', [bcx+boss.facing*.621, boss.y+2.216, boss.z], 14, { color: [1.0, 0.85, 0.3, 0.95], scale: 1.5 });
           _damageBoss(2, 'stomp', [bcx+boss.facing*.621, boss.y+2.216, boss.z]);
         } else if (boss.state === 'stunned' || boss.state === 'hurt') {
@@ -43562,11 +44564,11 @@ W.drawChannels=gl=>{
       const sw = _shockwaves[i];
       sw.age += dt;
       sw.x += sw.vx * dt;
-      if (SDR.Physics && SDR.Physics.groundWave) SDR.Physics.groundWave(sw);
-      if (sw.age >= sw.maxAge) {
+      if (sw.age >= sw.maxAge || Iron.stopWave(sw)) {
         _shockwaves.splice(i, 1);
         continue;
       }
+      SDR.Physics?.groundWave?.(sw);
       if (p && !p.dead) {
         // Jumpable ground wave: Dario clears it cleanly by jumping above sw.y + sw.h!
         if (_aabbOverlap(p.x + 0.08, p.y, p.w - 0.16, p.h * 0.5, sw.x - sw.w * 0.5, sw.y, sw.w, sw.h)) {
@@ -43724,12 +44726,8 @@ W.drawChannels=gl=>{
     // 6. Boss Ground Shockwaves
     for (let i = 0; i < _shockwaves.length; i++) {
       const sw = _shockwaves[i];
-      const fade = 1.0 - (sw.age / sw.maxAge);
-      const waveH = sw.h * (0.75 + 0.35 * Math.sin(t * 24 + i));
-      _pushSimple('spike_prism', 'lava_emissive', sw.x, sw.y + waveH * 0.45, sw.z, 0, 0, sw.vx > 0 ? -0.25 : 0.25, sw.w * 0.95, waveH, 1.35, 3.2 * fade, [1.0, 0.5, 0.12, 0.92 * fade], false, true);
-      Engine.addDynamicLight([sw.x, sw.y + 0.6, sw.z + 0.5], [1.0, 0.44, 0.1], 2.2 * fade, 6.2);
+      SDR.drawWave(sw,t);
     }
-
     // 7. Cosmetic Popping Coins from gear blocks
     for (let i = 0; i < _popCoins.length; i++) {
       const pc = _popCoins[i];
@@ -45233,7 +46231,18 @@ W.drawChannels=gl=>{
       if (!d || !_canPlay()) return;
       const out = _makeOut(d.pos);
       const dur = Math.max(0.3, d.dur || 0.8);
-      if (d.kind === 'flame') {
+      if(d.kind==='heel'){
+        take('boot',d.pos,.381,.634,{length:.479});
+        _playNoise({buf:'grit',filterType:'highpass',f0:2716,f1:538,q:.84,dur:dur*.96,attack:dur*.556,gain:.164,out});
+      }else if(d.kind==='rain'){
+        // A chain running onto the capstan, then the two spatially
+        // separate catches in the rafters at the moment they open.
+        take('chain',d.pos,.643,.761,{length:dur*.891});
+        _playNoise({buf:'grit',filterType:'bandpass',f0:236,f1:916,q:1.26,dur:dur,attack:dur*.67,gain:.263,out});
+      }else if(d.kind==='ram'){
+        take('breath',d.pos,.473,.713,{length:dur*.805});
+        _playNoise({buf:'pink',filterType:'lowpass',f0:107,f1:1064,attack:dur*.624,dur,gain:.392,out});
+      }else if (d.kind === 'flame') {
         take('breath',d.pos,.639,.832,{flat:true});
         _playNoise({ buf: 'pink', filterType: 'bandpass', f0: 380, f1: 2500, q: 1.8, dur: dur, attack: dur * 0.38, gain: 0.3, out: out });
         _playTone({ type: 'triangle', f0: 190, f1: 420, dur: dur, attack: dur * 0.38, gain: 0.08, out: out });
@@ -45535,7 +46544,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
   const crystal=`<svg viewBox="0 0 15 23" width="15" height="23" aria-hidden="true"><path d="M7.5 1 14 10v3l-6.5 9L1 13v-3z" fill="currentColor" fill-opacity=".64" stroke="currentColor" stroke-width="1.2"/><path d="M7.5 1v21L5 10z" fill="#fff" opacity=".46"/><path d="M7.5 1 5 10l-4 3zM5 10l9 3-6.5 9z" fill="currentColor"/></svg>`;
   const launchScreen=`<section id="sdr-title-overlay" aria-labelledby="cc-title">
      <header class="cc-nav">
-      <div class="cc-mission">${crest}<div><span>Crown Works</span><small class="cc-byline">Super Dario  /  7.5  ·  ChetasLua</small></div></div>
+      <div class="cc-mission">${crest}<div><span>Crown Works</span><small class="cc-byline">Super Dario  /  7.6  ·  ChetasLua</small></div></div>
       <div class="cc-tools">
        <button id="cc-audio" aria-label="Sound on" title="Toggle sound">${SVG_SOUND_ON}</button>
        <button id="sdr-btn-title-lab" aria-label="Open Workshop" title="Open Workshop">${SVG_LAB} <span>Workshop</span><kbd>F2</kbd></button>
@@ -46037,6 +47046,97 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
 .sdr-boss-fill{background:linear-gradient(90deg,#ad1009 0%,#ff4a1e 66%,var(--flare));box-shadow:inset 0 1px 1px #ffe3bb6b}
 #sdr-boss-bar[data-cue="true"] .sdr-boss-phase{color:#aaf9ff}
 #sdr-boss-bar[data-cue="true"] .cc-mask{color:#94efff}
+/* The bridge instrument keeps the act, remaining plates and the current
+   counter in one eye movement. No fixed timeouts: it reads combat time. */
+#sdr-boss-bar{
+ --ingot:#ffbe74;--mark:#ffd08a;
+ background:linear-gradient(171deg,#241a1af7,#150f10df);
+ border-color:#e59e6359;border-radius:11px;
+ box-shadow:0 4px 12px #1107093d,inset 0 1px #fff2;
+ font-variant-numeric:tabular-nums;
+}
+#sdr-boss-bar[data-phase="2"]{--ingot:#ff925d}
+#sdr-boss-bar[data-phase="3"]{--ingot:#ff7260}
+#sdr-boss-bar .sdr-boss-head{line-height:1.17;align-items:center;gap:8px}
+#sdr-boss-name76{white-space:nowrap}
+#sdr-boss-bar .sdr-boss-phase{
+ color:#ffd698;letter-spacing:.107em;font-size:clamp(10px,.855vw,15px);
+ text-transform:uppercase;font-weight:760;
+}
+#sdr-boss-bar .sdr-boss-phase b{
+ position:relative;display:inline-block;color:var(--ingot);margin-right:.52em;
+ padding-right:.6em;font-size:1.045em;letter-spacing:.062em
+}
+#sdr-boss-bar .sdr-boss-phase b:after{
+ content:"";height:82%;position:absolute;top:9%;border-right:1px solid #ffca7969;right:0
+}
+#sdr-boss-bar .sdr-boss-track{overflow:hidden;isolation:isolate}
+#sdr-boss-bar .sdr-boss-fill{
+ background:linear-gradient(90deg,#c3220f,#ff5f24 52%,var(--ingot));box-shadow:inset 0 1px #fff4
+}
+#sdr-boss-bar[data-call="blue"]{--mark:#94edff}
+#sdr-boss-bar[data-call="charge"]{--mark:#ffb680}
+#sdr-boss-bar[data-call="roar"]{--mark:#ffdf9f}
+#sdr-boss-bar[data-call="shield"]{--mark:#ffe3b9}
+#cc-counter{
+ position:absolute;left:50%;transform:translateX(-50%);top:calc(100% + 5px);display:flex;
+ width:max-content;max-width:min(90vw,490px);box-sizing:border-box;
+ align-items:center;justify-content:center;gap:.57em;
+ background:linear-gradient(95deg,#181113e6,#221617ed);
+ border:1px solid #ffcf8138;
+ box-shadow:0 2px 6px #1607073b,inset 0 1px #fff1;
+ border-radius:16px;color:#fff5e3;letter-spacing:.013em;
+ font-size:clamp(12px,.955vw,16px);font-weight:660;line-height:1.15;
+ padding:.33em .95em .35em .77em;pointer-events:none;
+}
+#cc-counter[hidden]{display:none}
+#cc-counter svg{width:1.331em;height:1.331em;flex:none;color:var(--mark);stroke-linejoin:round;stroke-linecap:round;stroke-width:1.9}
+#cc-counter svg path{display:none}
+#cc-counter[data-glyph="up"] .cc-ico-up,#cc-counter[data-glyph="cross"] .cc-ico-cross,
+#cc-counter[data-glyph="down"] .cc-ico-down,#cc-counter[data-glyph="bolt"] .cc-ico-bolt,
+#cc-counter[data-glyph="guard"] .cc-ico-guard,#cc-counter[data-glyph="valve"] .cc-ico-valve,
+#cc-counter[data-glyph="crown"] .cc-ico-crown,#cc-counter[data-glyph="move"] .cc-ico-move{display:block}
+#sdr-boss-bar[data-call="blue"] #cc-counter{color:#ccfbff;border-color:#82e9f873;background:#09212cf0}
+#sdr-boss-bar[data-call="roar"] #cc-counter{border-color:#ffb7648c;background:#291611ef}
+#sdr-boss-bar[data-call="roar"] .sdr-boss-phase{color:#fff7cb}
+#sdr-boss-bar[data-call="roar"] .cc-mask{color:var(--ingot)}
+#sdr-boss-bar[data-call="roar"]{box-shadow:0 0 21px #ff5f1638,inset 0 1px #ffca6485;border-color:#ffb160b7}
+@media(max-width:1000px){
+ #sdr-boss-bar .sdr-boss-name{font-size:clamp(10px,1.248vw,12px);letter-spacing:.076em}
+ #sdr-boss-bar .sdr-boss-phase{letter-spacing:.087em}
+ #cc-counter{font-size:11px}
+}
+@media(max-width:803px) and (min-width:561px){
+ #sdr-boss-bar .sdr-boss-name{letter-spacing:.037em}
+ #sdr-boss-bar .sdr-boss-phase{letter-spacing:.058em;font-size:9.5px}
+ #sdr-boss-bar .sdr-boss-head{gap:4px}
+ #sdr-boss-bar .sdr-boss-name .cc-mask{width:1.389em}
+}
+@media(max-height:519px){
+ #sdr-boss-bar .sdr-boss-head{margin-bottom:4px}
+ #cc-counter{font-size:10px;top:calc(100% + 3px);padding:.269em .83em .29em .67em}
+}
+@media(max-width:560px){
+ #sdr-boss-bar .sdr-boss-phase,#sdr-boss-bar .sdr-boss-name{font-size:clamp(10px,2.58vw,12px)}
+ #sdr-boss-bar .sdr-boss-phase{letter-spacing:.061em}
+}
+@media(min-width:525px) and (max-width:706px) and (max-height:520px){
+ #sdr-boss-name76 span{display:none}
+}
+@media(min-width:525px) and (max-width:680px) and (max-height:525px){
+ #sdr-hud-root:not([data-mode="boss_intro"]) #sdr-boss-bar{min-width:0}
+}
+@media(max-width:560px),(max-height:445px){
+ /* Below this height the hot plate and the jump arc take priority over
+    a second tutorial line. The stamped counter itself remains visible. */
+ #sdr-hud-root.fight #sdr-toast{display:none}
+}
+
+#cc-counter .cc-dial{display:none}
+#cc-counter[data-glyph=down] svg{width:1.06em;height:1.06em;overflow:visible;margin:.136em .16em}
+#cc-counter[data-glyph=down] .cc-dial{display:block;stroke-width:2.4}
+
+
 @media(max-aspect-ratio:101/100){
  #cc-film{--height:8.2vh}
  #cc-boss-title{inset:auto 0 4.2% 0;width:100%;height:36%;padding:0 0 .6vh;
@@ -46401,15 +47501,88 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
     const arena = State.level && State.level.bossArena;
     return !!(State.boss && State.boss.active && !State.boss.defeated && !(arena && arena.axeHit) && State.mode === 'playing');
   };
-  const FIGHT_HINTS = { open: 1, slam: 1, flame: 1, axe: 1 }; // these leave at once when the bridge is released or the boss is down
+  const pressureActs=['','Ironfall','Backdraft','Meltdown'];
+  const actNumbers=['','I','II','III'];
+  const calls76={
+   rise:['down','Stomp the blue crown','blue'],
+   slip:['down','Off balance · Stomp now','blue'],
+   steam:['down','Cooled · Stomp now','blue'],
+   dry:['valve','First shot vents steam','blue'],
+   triple:['up','Sidestep, then jump','charge'],
+   charge:['up','Jump the charge','charge'],
+   braceRun:['guard','Shoulder charge','shield'],
+   align:['bolt','Taking aim','shield'],
+   forge:['bolt','Hoist rising','shield'],
+   heel:['bolt','Heel strike','shield'],
+   crown:['down','Crown exposed','blue'],
+   heave:['move','Leave both rings','charge'],
+   quenched:['valve','Iron quenched','blue'],
+   spark:['cross','Sidestep the fire','charge'],
+   brace:['guard','Front guarded','shield'],
+   slag:['move','Clear the ring','charge'],
+   jump:['up','Jump the wave','charge'],
+   crack:['crown','Shoulder plate broken','roar'],
+   melt:['bolt','Reactor exposed','roar']
+  };
+  function fightReadout(b){
+    const f=_els.bossBar,d=_els.counter76,v=_els.bossPhase,s=b.state,u=b.temper;
+    if(+v.dataset.act!==b.phase){
+      v.dataset.act=b.phase;
+      v.innerHTML='<b>'+actNumbers[b.phase]+'</b>'+pressureActs[b.phase]
+    }
+    // One instruction at a time. An attack takes precedence over the
+    // raised guard; a disappearing marker must never remain on the HUD.
+    let id='';
+    const p=State.player,px=p.x+p.w*.5,bx=b.x+b.w*.5;
+    if(s==='stunned'){
+      // An incoming crest takes precedence over a stomp. Once clear,
+      // the rim counts down the actual recovery, including hit-stop.
+      const wakes=SDR.Gameplay.getShockwaves();
+      let threat=false;
+      for(const a of wakes){
+        const dt=(px-a.x)/a.vx;
+        if(dt>-.013&&dt<.97&&dt<=a.maxAge-a.age&&p.y<a.y+.96){
+          threat=true;break
+        }
+      }
+      id=threat?'jump':Math.abs(px-(bx+.621*b.facing))>7.08?'crown':
+        u?.slip>.6?'slip':u?.steam>.05||b.chill75>0?'steam':'rise';
+    }
+    else if(s==='roar'&&b.phase>1)id=b.phase===2?'crack':'melt';
+    else if(s==='ram_ready'||s==='ram'){
+      // Don't ask for a takeoff while he is still lining up a run.
+      const gap=(px-bx)*b.facing;
+      const approach=(gap-1.137)/(b.phase===3?10.37:9.216);
+      const time=s==='ram_ready'?b.stateTimer+.116:Math.max(0,.102-u.at);
+      if(gap>-.481)id=time+approach<.691?'charge':'braceRun'
+    }
+    else if(s==='rain_ready'||s==='rain'){
+      id=!u?.lock?'forge':u?.marks?.length&&u.marks.every(m=>m.done||m.wet)?(u.marks.every(m=>m.wet)?'quenched':''):'heave'
+    }
+    else if(s==='fire_charge'||s==='breath')
+      id=b.vent75>0||b.chill75>(s==='fire_charge'?b.stateTimer+.018:0)?'dry':!u?.lock?'align':b.phase===3?'triple':'spark';
+    else if(s==='slam_windup'||s==='leap'&&b.vy>-1.6)id='slag';
+    else if(s==='stamp_ready'&&b.stateTimer>.455)id='heel';
+    else if(s==='stamp_ready'||s==='stamp'||s==='slam'||s==='leap')id='jump';
+    else if(u?.plate>0)id='brace';
+    if(s==='stunned'&&id!=='jump'){
+      const q=SDR.Math.clamp(b.stateTimer/Math.max(.034,u?.span||1.642),0,1);
+      _els.rim76.setAttribute('stroke-dashoffset',(1.-q).toFixed(3))
+    }
+    if(d.dataset.cue===id)return;
+    d.dataset.cue=id;
+    const q=calls76[id];
+    d.hidden=!q;
+    if(!q){f.dataset.call='';return}
+    d.dataset.glyph=q[0];_els.counterLabel76.textContent=q[1];f.dataset.call=q[2]
+  }
+  const FIGHT_HINTS = { axe: 1 }; // these leave at once when the bridge is released or the boss is down
   const _bs = function (a, b, c) { const st = State.boss.state; return st === a || st === b || st === c; };
 
   // [id, level (-1 any), show when, done when, text, text on touch, longest time on screen]
   const HINTS = [
     ['core3', 2, function () { return State.boss && State.boss.defeated; }, function () { return State.mode === 'victory'; }, 'The bridge is falling. Grab the last core!', 0, 60],
-    ['open', 2, function () { return _fight() && _bs('stunned'); }, function () { return _seen.headHit; }, 'Land on the blue mark on his forehead.', 0, 60],
-    ['slam', 2, function () { return _fight() && _bs('slam_windup', 'leap', 'slam'); }, function () { return _seen.waves >= 3; }, 'Run under his leap. Jump the shockwave.', 0, 60],
-    ['flame', 2, function () { return _fight() && _bs('fire_charge', 'breath'); }, function () { return _seen.flames >= 2; }, 'Watch his mouth. Jump over the fire.', 0, 60],
+
     ['axe', 2, function () { return _fight() && (State.boss.phase === 3 || _seen.fightTime > 40 || (SDR.Gameplay && SDR.Gameplay.getBossDeaths && SDR.Gameplay.getBossDeaths() > 0)); }, function () { return !State.boss || State.boss.defeated; }, 'There is another way: run under his leap to the brass axe on the far side. It drops the bridge.', 0, 9],
     ['move', -1, function () { return _px() < 6; }, function () { return _px() > 6.5; }, 'Move right with <b>D</b> or <b>&rarr;</b>', 'Hold <b>&rarr;</b> to move right.', 60],
     ['jump', -1, function () { return _px() < 24; }, function () { return _seen.jumped; }, 'Tap <b>Space</b> to hop. Hold for a higher jump.', '<b>Jump</b>: tap for a hop, hold to go higher.', 60],
@@ -46435,8 +47608,15 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
     let x=p.x+.5*p.w,z=p.z||0;
     const line=(kb,tap)=>_touch&&tap?tap:kb;
     if(_fight()){
-      const b=State.boss;
-      if(_bs('stunned','leap','slam_windup')||_seen.fightTime>16)return '';
+      const b=State.boss,u=b.temper;
+      if(b.state==='roar'||b.state==='hurt'||b.state==='skid')return '';
+      if(u?.plate>0&&_seen.fightTime<12)return 'His guard blocks shots from the front.';
+      if(b.state==='slam_windup'&&_seen.waves<1&&_seen.fightTime<8)
+        return 'Run under Krag for the bridge release.';
+      if(b.state==='stunned'||b.state==='leap'||b.state==='slam'||b.state==='slam_windup')return '';
+      if((b.state==='fire_charge'||b.state==='breath')&&_seen.flames<3)
+        return line('Use <b>W</b> or <b>S</b> to change lanes.','Use <b>Far</b> or <b>Near</b> to dodge.');
+      if(b.state!=='patrol'||_seen.fightTime>24)return '';
       if(C.quenchers?.some(d=>d.eye.on&&Math.abs(d.x-x)<7.2))
        return line((State.powerState===2?'Click':'<b>F</b> Shoot')+' a <b>blue valve</b> when he gets close.','Tap a <b>blue valve</b> when he gets close.');
       return ''
@@ -46563,13 +47743,14 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
     let next = null;
     for (let i = 0; i < HINTS.length; i++) {
       const h = HINTS[i];
+      if(_fight()&&(!FIGHT_HINTS[h[0]]||h[0]==='axe'&&State.boss.state!=='patrol'))continue;
       if (_hintDone[h[0]] || (h[1] >= 0 && h[1] !== State.levelIndex)) continue;
       if (h[2]()) {
         if (h[3]()) _hintDone[h[0]] = true;
         else if (!next) next = h;
       } else if (h === _hintNow && h[3]()) _hintDone[h[0]] = true;
     }
-    const fightOver = _hintNow && FIGHT_HINTS[_hintNow[0]] && !_fight();
+    const fightOver = _fight() || _hintNow && FIGHT_HINTS[_hintNow[0]] && !_fight();
     if (_hintNow && _hintNow !== next && !fightOver && _hintAge < 1.6 && !_hintDone[_hintNow[0]] && _hintNow !== HINTS[1]) return; // no flicker
     if (next !== _hintNow) {
       _hintNow = next;
@@ -47020,12 +48201,25 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       /* 2. Krag Ironjaw Boss Bar */
       '<div id="sdr-boss-bar" class="sdr-hidden">' +
         '<div class="sdr-boss-head">' +
-          '<span class="sdr-boss-name">'+wardenMask+'Krag Ironjaw</span>' +
+          '<span class="sdr-boss-name">'+wardenMask+'<span id="sdr-boss-name76">Krag<span> Ironjaw</span></span></span>' +
           '<span class="sdr-boss-phase" id="sdr-boss-phase"></span>' +
         '</div>' +
         '<div class="sdr-boss-track">' +
           '<div class="sdr-boss-trail" id="sdr-boss-trail"></div>' +
           '<div class="sdr-boss-fill" id="sdr-boss-fill"></div>' +
+        '</div>' +
+        '<div id="cc-counter" role="status" aria-atomic="true" hidden>' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">'+
+           '<circle class="cc-dial" cx="12" cy="12" r="16" opacity=".28"/><circle class="cc-dial" id="cc-rim" cx="12" cy="12" r="16" pathLength="1" stroke-dasharray="1" transform="rotate(-90 12 12)"/>'+
+           '<path class="cc-ico-up" d="M3 19v-4.7a9 9 0 0 1 18 0v1.6M16.8 13.5 21 17l1-5M9 20.4l3-4.2 3 4.2"/>' +
+           '<path class="cc-ico-down" d="M12 2v11m-5-5 5 5 5-5M4 17l2 3h12l2-3M6 14l-3-3m15 3 3-3"/>'+
+           '<path class="cc-ico-cross" d="M3 12h18M8 7l-5 5 5 5M16 7l5 5-5 5M11 3h2m-2 18h2"/>'+
+           '<path class="cc-ico-move" d="M8 12H2l3-3m-3 3 3 3m11-3h6l-3-3m3 3-3 3M7.5 4C9 2.8 15 2.8 16.5 4m0 16c-2 1-7 1-9 0M12 8v5m0 3v.2"/>'+
+           '<path class="cc-ico-guard" d="M3.5 6 12 2.5 20.5 6v4c0 5.2-4 9.1-8.5 11.5C7.5 19.1 3.5 15.2 3.5 10ZM12 7.5v9"/>'+
+           '<path class="cc-ico-bolt" d="M14 2 4 13h7l-1 9 10-12h-7Z"/>'+
+           '<path class="cc-ico-valve" d="M12 2c2 4 7 8 7 12a7 7 0 0 1-14 0c0-4 5-8 7-12ZM9 14q0 3 3 3"/>'+
+           '<path class="cc-ico-crown" d="M3 6l5 5 4-8 4 8 5-5-2.2 11H5.2ZM7 20h10"/>'+
+          '</svg><span id="cc-counter-label"></span>'+
         '</div>' +
       '</div>' +
 
@@ -47043,7 +48237,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       /* 6. Live Workshop / Showcase Inspector Drawer (hidden by default) */
       '<aside id="sdr-lab-drawer" class="sdr-glass sdr-hidden" aria-label="Workshop">' +
         '<div class="sdr-lab-head">' +
-          '<span class="sdr-lab-title">Workshop <small class="cc-lab-version">7.5</small></span>' +
+          '<span class="sdr-lab-title">Workshop <small class="cc-lab-version">7.6</small></span>' +
           '<button class="sdr-lab-close" id="sdr-lab-close" aria-label="Close Workshop" title="Close (Esc)">&times;</button>' +
         '</div>' +
 
@@ -47104,7 +48298,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
             '<div class="sdr-tel-cell"><span class="sdr-tel-k">Particles</span><span class="sdr-tel-v" id="sdr-tel-parts">0</span></div>' +
           '</div>' +
         '</div>' +
-        '<details id="cc-colophon"><summary><span>V7.5</span>Credits &amp; rights</summary>' +
+        '<details id="cc-colophon"><summary><span>V7.6</span>Credits &amp; rights</summary>' +
           '<p>Super Dario: The Crown Conduit is an independent, noncommercial game by ChetasLua. No third-party affiliation or endorsement is claimed.</p>' +
           '<p>Procedural graphics, synthesized audio and embedded effects made with Sound. Checkpoints stay in this browser.</p>' +
           '<p>No third-party rights are granted. See LEGAL.md in the project repository for credits, privacy and rights requests.</p>' +
@@ -47149,6 +48343,9 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       film:doc.getElementById('cc-film'),skip:doc.getElementById('cc-skip'),
       bossBar: doc.getElementById('sdr-boss-bar'),
       bossPhase: doc.getElementById('sdr-boss-phase'),
+      rim76: doc.getElementById('cc-rim'),
+      counter76: doc.getElementById('cc-counter'),
+      counterLabel76: doc.getElementById('cc-counter-label'),
       bossFill: doc.getElementById('sdr-boss-fill'),
       bossTrail: doc.getElementById('sdr-boss-trail'),
       toast: doc.getElementById('sdr-toast'),
@@ -47465,11 +48662,8 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       _els.bossFill.style.width = hpPct.toFixed(1) + '%';
       _els.bossTrail.style.width = _bossTrailPct.toFixed(1) + '%';
 
-      const calls={stunned:'Stomp now',fire_charge:'Fire incoming',breath:'Fire breath',slam_windup:'Slam incoming',leap:'Get under him',slam:'Jump!',hurt:'Hit!'};
-      const phaseRoman=calls[boss.state] || ('Phase '+(['I','II','III'][boss.phase-1]||'I'));
-      if (_els.bossPhase.textContent !== phaseRoman) _els.bossPhase.textContent = phaseRoman;
+      fightReadout(boss);
     }
-
     // Messages first, then hints
     if (_toastTimer > 0 && !State.inspectorHold && State.mode!=='paused') {
       _toastTimer -= dt;
@@ -47649,6 +48843,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       AudioSynth.playLevelCleared();
     });
     Events.on('boss:intro', d=>{
+      _toastTimer=0;_hintNow=null;_setLine('');
       if(d?.rematch)AudioSynth.playBossIntro();
       else AudioSynth.playVault('approach',d);
     });
@@ -47659,9 +48854,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
     Events.on('boss:hurt', AudioSynth.playBossHurt);
     Events.on('boss:phase', function (data) {
       AudioSynth.playBossIntro();
-      if (data && data.phase) {
-        _showToast(data.phase === 3 ? 'He is burning up. This is his last stand.' : 'He is heating up. Now he breathes fire, too.', 2.4);
-      }
+      _toastTimer=0;_hintNow=null;_setLine('');
     });
     Events.on('boss:defeated', function (data) {
       AudioSynth.playBossDefeated(data);

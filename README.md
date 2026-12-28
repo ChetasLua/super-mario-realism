@@ -10,11 +10,15 @@ Krag Ironjaw took the three cores that power the Crown Works. Get the water movi
 
 The entire 3D game runs in [one HTML file](index.html). That includes the renderer, physics, procedurally built characters and environments, interface, and embedded sound effects. No install, build step or external assets. The five pictures on this page are in-game captures, not files the game loads.
 
-**V7.5 · The night shift.** Caplings shield their cargo from sparks. Rivetbacks plant a boot and dip a shoulder before they charge. If you slip past, they search where they last saw you, then go back to work.
+## V7.6 · Break the boiler
 
-**Distract a guard.** Press **2** on the title screen. Walk past the first red wheel and click or tap the little furnace beneath the gold gear block. A Rivetback with a blue flask will stop to put it out. If the flask is empty, watch where the guard goes to refill it.
+Press **3** on the title screen to start at the Foundry. On the last bridge, watch Krag’s feet. Two feet leave the deck? Move out of the ring. One foot goes up? Get ready to jump.
 
-**Turn the tables on Krag.** Stomp a guard carrying a blue flask. Lure Krag into the spill just before he breathes fire. His next shot comes out as steam. Jump the one after it.
+1. **Ironfall.** Krag breaks through the overhead blocks on his way up. Jump the wave on the way down. When his crown turns blue, land on it. The dial shows how much time you have.
+2. **Backdraft.** Wait for his jaws to light up, then use **W / S** or **Far / Near** to step out of the line of fire. When he drops a shoulder, jump over the charge. An open blue valve can stop him mid-run.
+3. **Meltdown.** Both rings mark real drops, one after the other. Leave them both. If Krag breathes fire in this phase, sidestep the first two shots and jump the third.
+
+**Make him miss.** Krag watches your movement, but once a target locks he can’t steer it. Two quick hits from the front make him raise his guard. Get behind him, use a valve, or wait for the blue crown. Six clean stomps can win the whole fight without a single shot.
 
 ## Work orders
 
@@ -25,6 +29,8 @@ The entire 3D game runs in [one HTML file](index.html). That includes the render
 | **03 · Obsidian Foundry** | **Overtime · Krag Ironjaw** |
 | [![Dario jumps past a suspended walkway above a molten casting line.](images/foundry.jpg)](images/foundry.jpg) | [![Krag Ironjaw vents a stream of fire through his brass-trimmed jaws.](images/ironjaw.jpg)](images/ironjaw.jpg) |
 | **Drop a bridge.** Face the red rope loop and fire. Wait for the suspended deck to settle before stepping onto it. | **Watch the armor.** Plates and horns break away as Krag overheats. Land on the blue mark when he lowers his head, or get past him to the bridge release. |
+
+**Turn the crew’s tools against Krag.** Stomp a Rivetback carrying a blue flask. If Krag steps into the spill, his next shot vents steam. The rest of the volley is still hot.
 
 **A favor for a favor.** Stop beside the caged porter on the rear deck. Heat the red pin, then hit the blue valve while the pin is glowing. A crewmate at the next lift will return the favor. Use two deliberate **F** presses on the approach, or aim at the targets directly.
 
@@ -53,7 +59,7 @@ The entire 3D game runs in [one HTML file](index.html). That includes the render
 
 **Standard gamepad:** Move with the left stick, look with the right. On an Xbox layout use **A** to jump, **Y** to duck, **LB** to run and **RB** to fire.
 
-**Offline:** [Save the HTML file][download], then open it in a browser with WebGL 2. Choose **Workshop → Medium** for lighter rendering. From the title, open the Workshop to turn the models, inspect Dario’s workwear and see Krag’s damaged armor. Try **Capling → Shake**, **Rivetback → Charge** and **Magma Spark → Quench** at half speed. Use **1 / 2 / 3** on the title screen to start a specific site.
+**Offline:** [Save the HTML file][download], then open it in a browser with WebGL 2. Choose **Workshop → Medium** for lighter rendering. From the title, open the Workshop to turn the models, inspect Dario’s workwear and see Krag’s damaged armor. Select **Krag** and slow down **Stomp**, **Rush** or **Hoist** to study the windups. Use **1 / 2 / 3** on the title screen to start a specific site.
 
 **Saving:** Light a beacon to save on this device. Choose **Continue shift** on the title screen in the same browser and location. The online game and downloaded file have separate storage. If browser storage is blocked, the game still runs but a save might not survive a reload. Changing tabs pauses the action and sound. Resume when you’re ready.
 
