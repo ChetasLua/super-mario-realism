@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <!--
-Super Dario — The Crown Conduit | v7.4 | independent, noncommercial project by ChetasLua.
+Super Dario — The Crown Conduit | v7.5 | independent, noncommercial project by ChetasLua.
 No affiliation, sponsorship, authorization or endorsement by any other rights holder
 is claimed. All third-party rights are reserved. Public access is not an open-source
 license or a grant of third-party rights. See LEGAL.md in the project repository.
@@ -6176,7 +6176,18 @@ void main() {
         albedo=vAlb*(crust?.442+grit*.34:.146);
         rough=crust?.712:.29;
         hotDye=vec3(3.054,.027+vAlb.g*2.07+.741*t*t*t,.0015+t*t*t*.088)*heat;
-        if(vItem.y<-.981){
+        if(vItem.y< -3.99){
+          // Cooled spark: seams crust over first, the core follows.
+          // Use the noise and tangent frame already sampled for the lava.
+          float water=clamp(-vItem.y-4.,0.,1.);
+          float film=smoothstep(.03,.91,water+(crust?.09:-.16)+.19*(a.b-.42));
+          float seam=crust?smoothstep(.024,.67,vAlb.r):.68+.21*grit;
+          vec3 basalt=mix(vec3(.018,.034,.055),vec3(.109,.217,.273),seam)*(.741+.448*grit);
+          albedo=mix(albedo,basalt,film);
+          rough=mix(rough,crust?.273:.163,film);
+          metal=mix(metal,.31,film);
+          hotDye=mix(hotDye,vec3(.007,.084,.176)*seam,film);
+        }else if(vItem.y<-.981){
           // Only the thrown ore carries this parameter. Basalt plates
           // outlive their orange seams, and a dunk darkens the rind first.
           float core=clamp(2.+vItem.y,0.,1.);
@@ -13744,6 +13755,194 @@ function gesture(h,wave){
 // and locomotion are separate. The fixed simulation stores two samples for interpolation.
 const A={time:0,alpha:1,serial:0}, anim=new WeakMap();
 const S0={impeller7:0,hang7:0,one7:0,hoist7:0,hop7:0,scrape7:0,trip7:0,heel:0,tuckIn:0,jobBend:0,supply:0,scare:0,attend:0,tossPitch:0,turnZ:0,arcTurn:0,coil:0,reachJump:0,skip:0,split:0,wing:0,fend:0,slidePace:0,pressWet:0,walk:0,pace:0,travel:0,phase:0,air:0,tuck:0,fall:0,yaw:0,skid:0,speed:0,hit:0,throw:0,land:0,scale:0,fire:0,dead:0,won:0,grip:0,crouch:0,legAir:0,stomp:0,wince:0,wind:0,load:0,reach:0,shell:0,blast:0,slam:0,stun:0,roar:0,heat:0,leap:0,tumble:0,turn:0,rise:0,brim:0,aim:0,interest:0,slide:0,residue:0,kick:0,cloth:0,lead:-1,boost:0,extend:0,thrust:0,brake:0,sway:0,bend:0,wrist:0,wall:0,bump:0,slip:0,paddle:0,shoulder:0,loft:0,posture:0,wingLag:0,ankleLag:0,scanX:0,scanY:0,hunt:0,alarm:0,flinch:0,whisk:0,crest:0,ring:0,chain:0,shook:0,snuff:0,swallow:0,show:0,flex:0,fix:0,brace:0,pound:0,rear:0,gape:0,filmTime:0,brimWind:0,choke:0,peek:0};
+// Contact-space animation for the two ground species. A support boot is a
+// world anchor, not an oscillating offset. Interpolate relative anchors
+// with the body, so the render pose is still planted between fixed ticks.
+const pawChannels={az75:0,swivel75:0,brace75:0,duck75:0,rear75:0,drive75:0,throw75:0,
+ reach75:0,dip75:0,shake75:0,flop75:0,call75:0,look75:0,coat75:0,soot75:0,
+ idle75:0,hips75:0,shift75:0,bob75:0,arm75:0,stop75:0,beat75:0,splash75:0,
+ pour75:0,held75:0,hitch75:0,dash75:0,Lx:0,Lz:0,La:0,Lh:0,Lt:0,Rx:0,Rz:0,Ra:0,Rh:0,Rt:0};
+function walk75(o,r,w,type,dt,g,speed,dx,target){
+ const m=o.mind,j=o.order,heavy=type===2,step=heavy?.361:.306;
+ const attached=!!m&&!target&&o.alive;
+ const a=attached?m.action:'',c=attached?m.reason:'',y=o.y,z=o.z||0,x=o.x+.5*o.w;
+ const stamp=r.pulse||0,pt=stamp+(r.id||0)*7;
+ const focus=attached?m.focusX-x:o.facing,fz=attached?m.focusZ-z:0;
+ const focusYaw=clamp(atan2(focus,fz),-1.647,1.647);
+ const sidestep=a==='sidestep'||a==='skirt',pivot=a==='turn'||a==='listen'||a==='notice'||a==='search';
+ const tense=a==='brace'||a==='shield'||a==='guard'||a==='recover'||a==='windup';
+ const v=attached?m.flinch:0,spray=a==='shake'||a==='sidestep'&&c==='spray';
+ const recoil=a==='windup'?smooth(0,.72,1-m.wind/m.pin):0;
+ const driving=a==='charge'?1:0;
+ const dip=a==='scoop'?smooth(.0,.266,m.dipping):0;
+ const ready=a==='prime'?smooth(0,.28,m.prep):0;
+ const casting=a==='throw'?smooth(.082,.416,m.release):0;
+ const call=j?.call||0;
+ const watch=a==='listen'||a==='notice'||a==='signal'||a==='search';
+ const danger=a==='shield'||a==='retreat'||a==='skirt'||a==='brace';
+ const yaw=(heavy?.987+.579*w.attend:.871+.644*w.attend)*w.yaw;
+ const tilt=clamp((o.vz||0)*-.083,-.209,.209);
+ const aiming=a==='prime'||a==='throw'||a==='scoop';
+ const faceTo=aiming?clamp(focusYaw,-1.382,1.382):yaw+tilt*w.yaw+.125*w.yaw*w.walk;
+ const discontinuity=!r.paws75||hypot(o.x-r.x,z-r.z)>.497||abs(o.y-r.y)>.7;
+ if(discontinuity){w.az75=r.src.az75=faceTo;r.bodyV75=0}
+ const aimRate=clamp((faceTo-w.az75)*(aiming?19.72:25.41),-10.54,10.54);
+ r.bodyV75=approach(r.bodyV75||0,aimRate,dt*127.51);
+ w.az75+=r.bodyV75*dt;
+ const head=clamp(wrap(focusYaw-w.az75),-.719,.719);
+ w.swivel75=damp(w.swivel75,head*(watch?.721:a==='carry'||a==='return'?.149:.472),15.324,dt);
+ w.look75=damp(w.look75,watch?1:danger?.62:0,12.76,dt);
+ w.brace75=damp(w.brace75,tense?.891:danger?.588:0,16.63,dt);
+ w.duck75=damp(w.duck75,a==='brace'||a==='shield'||spray?1.:0,21.93,dt);
+ w.rear75=clamp(swayJoint(r,'cock75',w.rear75,recoil,24,.73,dt),-.294,1.026);
+ w.drive75=damp(w.drive75,driving,driving?28:13,dt);
+ w.stop75=damp(w.stop75,a==='recover'?1:0,15.13,dt);
+ w.dip75=damp(w.dip75,dip,16.7,dt);
+ w.reach75=damp(w.reach75,ready,16.87,dt);
+ w.throw75=damp(w.throw75,casting,casting>w.throw75?37:12,dt);
+ const fold=aiming?(a==='scoop'?smooth(.0,.319,m.dipping):a==='throw'?smooth(.092,.321,m.release):m.draw?1:smooth(0,.221,m.prep)):0;
+ const oil=a==='throw'?smooth(.197,.393,m.release):a==='prime'?smooth(.294,.462,m.prep):0;
+ w.pour75=damp(w.pour75,oil,30,dt);
+ w.held75=damp(w.held75,max(fold,casting),23.87,dt);
+ w.hitch75=damp(w.hitch75,a==='prime'&&!m.draw?sin(PI*clamp(m.prep/.247)):0,31.14,dt);
+ w.dash75=damp(w.dash75,m?.scrape?1:0,17.81,dt);
+ w.call75=damp(w.call75,max(smooth(.101,.503,call),a==='signal'?.756+.176*cos(stamp*4.97):0),16,dt);
+ const shake=spray?sin(32.87*stamp)*smooth(.096,.37,m.wash):0;
+ w.shake75=damp(w.shake75,shake,41.99,dt);
+ const puff=attached&&!o.exhibit&&abs(x-(State.player?.x||0))<11.8?SDR.Runoff.pressure(x,y+.64,z,0):0;
+ w.flop75=clamp(swayJoint(r,'flopV75',w.flop75,.72*w.shake75+.36*w.land+.209*w.turn+.43*clamp(puff,-1,1)+.23*v,19,.39,dt),-1,1);
+ w.idle75=damp(w.idle75,(1-w.walk)*(.53*sin(3.31*pt+.39*cos(pt*1.37))+.47*sin(pt*2.72)),11.37,dt);
+ w.coat75=damp(w.coat75,m?m.wet:0,14,dt);
+ w.soot75=damp(w.soot75,m?min(1,m.hot):0,6,dt);
+ w.splash75=damp(w.splash75,m?min(1,m.soaked):0,10,dt);
+ if(!o.exhibit&&w.splash75>.21&&attached&&spray&&abs(x-State.player.x)<9.11&&abs(w.shake75)>.53&&(r.shakeNext||0)<=stamp){
+   r.shakeNext=stamp+.115;
+   SDR.Physics.spawnBurst('puddle_splash',[x+.232*w.shake75,y+o.h*.78,z],2,{speed:1.67,scale:.318})
+ }
+ const wing=heavy?.144:.168,theta=w.az75;
+ const cs=cos(theta),sn=sin(theta);
+ const straddle=wing+.027*w.brace75+.025*w.rear75;
+ const stride=clamp(speed,0,5.18);
+ const nudge=heavy?.018:-.019;
+ const offsetX=(o.exhibit?-o.vx:o.onPlatform?.vx||0)*dt,offsetZ=(o.onPlatform?.vz||0)*dt;
+ const vx=(o.vx||0),vz=o.vz||0;
+ let feet=r.paws75;
+ const start=discontinuity;
+ if(start){
+   feet=r.paws75=[{side:-1},{side:1}];r.next75=vx<0?0:1;r.swing75=-1;r.plant75=0;
+ }
+ const flight=!g||target||!o.alive;
+ const reset=start||flight||!r.ground||r.lastState?.startsWith('shell');
+ let lag=0,choose=-1;
+ for(let k=0;k<2;k++){
+   const f=feet[k],i=f.side;
+   const cross=i*straddle;
+   f.dx=x+cs*cross+sn*nudge;f.dz=z-sn*cross+cs*nudge;
+   f.da=theta+(heavy?.145:.168)*i;
+   if(m?.scrape&&i===(o.facing>0?-1:1)){f.dx-=sn*.143;f.dz-=cs*.143}
+   if(reset){
+     const trail=flight?(.087*i-.072)*w.air:0;
+     f.x=f.dx+sn*trail;f.z=f.dz+cs*trail;f.yaw=f.da;
+     f.h=flight?.111*w.air*(i<0?1:.313):0;f.pitch=flight?.438*w.air*(i<0?1:-.47):0;
+     f.plant=!flight;r.swing75=-1;r.plant75=0
+   }else{
+     f.x+=offsetX;f.z+=offsetZ;
+     const l=hypot(f.dx-f.x,f.dz-f.z),turn=abs(f.da-f.yaw);
+     const back=stride>.11?((f.dx-f.x)*vx+(f.dz-f.z)*vz)/stride:0;
+     let score=l+.073*turn+(r.next75===k?.049:0)+.68*back;
+     if(score>lag){choose=k;lag=score}
+   }
+ }
+ const stop=speed<.25;
+ let just=0;
+ if(!reset){
+   const pace=clamp(step/max(1.01,stride),.091,heavy?.217:.199);
+   // Pick the trailing boot. A planted pair can turn in place, one
+   // replant at a time. During a sprint the loaded toe lifts sooner.
+   if(r.swing75<0&&(lag>(stop?.129:.089)||speed>.521)){
+     if(choose<0)choose=r.next75;
+     const f=feet[choose];r.swing75=choose;r.next75=1-choose;
+     f.t=0;f.plant=false;f.life=pace;
+     f.x0=f.x;f.z0=f.z;f.a0=f.yaw;
+     f.amp=(heavy?.129:.109)*clamp(.478+.194*stride+.188*(m?.grip||0),.42,1.198)
+   }
+   if(r.swing75>=0){
+     const k=r.swing75,f=feet[k];
+     const anchor=feet[1-k];
+     const strain=smooth(.126,.379,hypot(anchor.x-anchor.dx,anchor.z-anchor.dz));
+     f.t=clamp(f.t+dt*(1+strain*.667)/min(f.life,pace+.019));
+     const u=f.t,arc=sq(sin(PI*u)),a=smooth(0,1,u);
+     const next=clamp((1.548-u)*pace,0,.258);
+     const reach=min(next,(heavy?.206:.17)/max(.01,stride));
+     let lead=1;
+     if(m&&m.end!==undefined&&abs(m.end-x)<.462&&!sidestep)lead=smooth(.028,.436,abs(m.end-x));
+     const endX=f.dx+vx*reach*lead,endZ=f.dz+vz*reach;
+     f.x=mix(f.x0,endX,a)+cs*.031*arc*f.side;
+     f.z=mix(f.z0,endZ,a)-sn*.031*arc*f.side;
+     f.yaw=mix(f.a0,f.da,smooth(.005,.939,u));
+     f.h=arc*f.amp*(1.063-.218*u);f.pitch=sin(TAU*u)*(.132+.108*w.walk)+.097*arc;
+     if(u>=1){
+       f.h=f.pitch=0;f.plant=true;r.swing75=-1;
+       just=1;r.plant75=f.side;
+       if(!o.exhibit&&attached&&(m.step>.072||speed>.47)){
+         const at=[f.x+.061*sin(f.yaw),y+.017,f.z+.061*cos(f.yaw)];
+         Crew.step(o,at,f.side);
+         if(speed>.46&&abs(x-(State.player?.x||0))<7.)SDR.Events.emit('vault:stride',{pos:at,hard:heavy,porter:!!j})
+       }
+     }
+   }
+ }
+ let air=0;
+ for(const f of feet){
+   const L=f.side<0;
+   w[L?'Lx':'Rx']=f.x-x;w[L?'Lz':'Rz']=f.z-z;w[L?'La':'Ra']=f.yaw;
+   w[L?'Lh':'Rh']=f.h;w[L?'Lt':'Rt']=f.pitch;
+   air+=f.h
+ }
+ const arm=clamp(((feet[1].x-feet[0].x)*sn+(feet[1].z-feet[0].z)*cs)*2.22,-1,1);
+ w.arm75=damp(w.arm75,arm,26.743,dt);
+ w.shift75=damp(w.shift75,clamp(r.plant75*.511*w.walk+.36*(o.vz||0)+.269*w.shake75,-1,1),14.226,dt);
+ w.beat75=clamp(swayJoint(r,'heel75',w.beat75,0,27.41,.643,dt,just*21.5*w.walk),-.18,.68);
+ w.hips75=damp(w.hips75,clamp(.41*w.brace75+.552*w.rear75+.493*w.drive75+.416*w.dip75+.408*v+.422*w.stop75),22.33,dt);
+ w.bob75=damp(w.bob75,(flight?0:min(1,air*7.24))-.537*w.beat75,23,dt);
+ if(start)for(const k in pawChannels)r.src[k]=w[k]
+}
+function boot75(o,w,i,heavy){
+ const L=i<0,s=heavy?w.shell:0;
+ const x=o.x+o.w*.5+(L?w.Lx:w.Rx)*(1-s),z=(o.z||0)+(L?w.Lz:w.Rz)*(1-s);
+ const lift=L?w.Lh:w.Rh,yaw=L?w.La:w.Ra,pitch=L?w.Lt:w.Rt;
+ const f=mat(T(x,o.y+.091+lift+.273*s,z),RY(yaw),RX(pitch-.14*s),S(1-s));
+ return seatShoe(f,o.y,lift,heavy?.875:1,1-smooth(.001,.62,s))
+}
+function wetCloth75(w){
+ wetRun=w.coat75>.023?max(w.coat75,State.weather?.wetness||0):-1;
+ coalRun=w.soot75*.48
+}
+
+// Reach toward the *same* handle as the jug. The elbow is offset outward
+// and below the shoulder–wrist segment. The hand follows the loaded arc,
+// then uncurls into the follow-through rather than snapping to its idle pose.
+function joint75(a,b,right,L){
+ const vecY=sub(a,b),d=max(.001,len(vecY)),Y=scale(vecY,1/d);
+ const Z=unit(cross(right,Y)),X=cross(Y,Z);
+ return basis(X,scale(Y,clamp(d/L,.72,1.28)),Z,a)
+}
+function grasp75(w,i,hand,arm,elbow,wrist){
+ const high=!!elbow,k=smooth(.128,.879,w.held75);
+ const origin=point(arm,[0,0,0]),right=[cos(w.az75),0,-sin(w.az75)];
+ const at=point(hand,[i*(high?.128:.119),high?.019:.015,-.037]);
+ const fore=high?point(wrist,[0,0,0]):point(arm,[0,-.163,0]);
+ const d=sub(at,origin),r=high?.351:.221;
+ const target=mid(fore,add(origin,scale(d,min(1,r/max(.001,len(d))))),k);
+ if(!high)return mul(joint75(origin,target,right,.157),S(i,1,1));
+ const elbowAt=point(elbow,[0,0,0]);
+ const tuck=add(mid(origin,target,.487),[right[0]*i*.049,-.066,right[2]*i*.049]);
+ const midElbow=mid(elbowAt,tuck,k);
+ const a=joint75(origin,midElbow,right,.134),b=joint75(midElbow,target,right,.134);
+ const palm=mul(b,RX(.115-.258*w.pour75));
+ palm[12]=target[0];palm[13]=target[1];palm[14]=target[2];
+ return [a,b,palm]
+}
 function track(o){
  let r=anim.get(o);
  if(!r){
@@ -13751,6 +13950,7 @@ function track(o){
   if(o===State.player||o.exhibit&&o.type==='hero'){
    Object.assign(s,{carry:0,pump:0,follow:0,press:0,stepDrive:0,recoil:0,gather:0,heave:0,bootGrip:0,free:0,reach7:0,rimX:0,rimY:0})
   }
+  if(o!==State.player&&o!==State.boss)Object.assign(s,pawChannels);
   r={src:{...s},dst:s,pose:{...s},x:o.x,y:o.y,z:o.z||0,lastY:0,landV:0,ground:o.grounded,shoot:0,lastState:o.state};
   anim.set(o,r)
  }
@@ -14168,7 +14368,7 @@ function motionStep(o,dt,type){
   if(type<3){
     let j=o.order;
     w.jobBend=damp(w.jobBend,j?.stance||0,17.813,dt);
-    w.supply=damp(w.supply,j?.loaded&&o.alive?1:0,33.,dt);
+    w.supply=damp(w.supply,(j?.loaded||o.flask75)&&o.alive?1:0,33.,dt);
     // A jet hitting an apron folds the shoulders. Let the load settle
     // a little after the worker steps clear.
     r.rinse=max(0,(r.rinse||0)-dt);
@@ -14186,7 +14386,11 @@ function motionStep(o,dt,type){
   let strike=o.shellRecoil||0;
   w.bump=damp(w.bump,strike,strike>w.bump?42:18,dt);
   let p=State.player,aim=0,attention=0;
-  if(!o.exhibit&&p&&p!==o&&!p.dead){
+  if(!o.exhibit&&type<3&&o.mind&&state==='patrol'){
+   const m=o.mind,dx=m.focusX-o.x-o.w*.5,dz=m.focusZ-(o.z||0);
+   attention=m.intent==='work'?.34:m.action==='turn'?.739:.984;
+   aim=clamp(atan2(o.y+o.h*.73-m.focusY,max(.54,hypot(dx,dz))),-.574,.438)*attention
+  }else if(!o.exhibit&&p&&p!==o&&!p.dead){
    let dx=(p.x+.5*p.w-x-.5*o.w),h=(p.y+p.h*.69)-(o.y+o.h*.78);
    attention=(1-smooth(3.,8.8,abs(dx)))*smooth(-.28,.6,dx*face);
    aim=clamp(atan2(-h,max(.64,abs(dx))),-.496,.33)*attention
@@ -14327,7 +14531,7 @@ function motionStep(o,dt,type){
   let low=hang?.855:spool?.091+.951*smooth(.01,.86,dip)-.347*smooth(.893,1,dip):state==='slam'?1:preload;
   w.filmTime=clock;
   w.brace=damp(w.brace,dip,17.38,dt);
-  w.gape=damp(w.gape,openAt,12.42,dt);
+  w.gape=damp(w.gape,openAt*(o.steam75>0?.674:1),12.42,dt);
   w.pound=damp(w.pound,lift?smooth(1.1,-12,vy):state==='slam'?1:0,21,dt);
   w.rear=damp(w.rear,state==='fire_charge'?smooth(.961,.14,o.stateTimer):0,12.83,dt);
   w.choke=damp(w.choke,preload,27,dt);
@@ -14339,7 +14543,7 @@ function motionStep(o,dt,type){
   w.impeller7%=TAU*320;
   w.slam=damp(w.slam,state==='slam'?1:0,24,dt);
   w.roar=damp(w.roar,call?openAt:0,9.772,dt);
-  w.heat=damp(w.heat,(o.phase-1)*.45,4,dt);
+  w.heat=damp(w.heat,max(0,(o.phase-1)*.45-(o.chill75>0?.426:0)),4,dt);
   w.load=damp(w.load,low,16,dt);
   w.reach=damp(w.reach,call?openAt:(/fire|breath/.test(state)||o.breathing)?1:0,10,dt);
   let windup=state==='fire_charge'?1.-smooth(.052,.33,o.stateTimer):0;
@@ -14364,10 +14568,9 @@ function motionStep(o,dt,type){
    w.peek=clamp(swayJoint(r,'wakeV',w.peek,wake,!target?12:peek>.06?13:27,.88,dt))
   }
   w.dead=damp(w.dead,!o.alive?1:0,24,dt);
-  let lastStep=floor(w.phase*2.);
+  if(!o.exhibit||o.mind)walk75(o,r,w,type,dt,g,speed,dx,target);
   w.phase+=dx/(type===1?.906:.976);
-  if(lastStep<floor(w.phase*2.)&&g&&o.alive&&!o.exhibit&&!target&&speed>.46&&abs(o.x-(State.player?.x||0))<7.)
-   SDR.Events.emit('vault:stride',{pos:[o.x+o.w*.5,o.y,o.z||0],hard:type===2,porter:!!o.order});
+
   if(state==='shell_sliding'){
    r.spin=damp(r.spin||0,(o.vx||0)*2.23,26.8,dt);
    w.tumble+=dt*r.spin
@@ -14916,7 +15119,7 @@ function faceMiner7(cap,w,t,o,shut){
  let warm=j?.wet===false||!j&&State.levelIndex!==1;
  let shade=j?.pinned||j?.operator7?[.711,.977,1.226]:State.levelIndex===1?[.86,.965,1.16]:white;
  submit('minerProfile7',cap,shade,true,'capling_pileus');
- const current=.963+w.supply*.287+.15*cos(8.23*t)+.17*w.scare;
+ const current=.963+w.supply*.287+.15*cos(8.23*t)+.17*w.scare+.674*w.call75+.431*w.look75;
  submit(warm?'coalSign':'weirSign',cap,[current,current,current],false,'capling_pileus');
  const jaw=w.swallow*.176+.232*w.scare+.321*w.alarm+.044*sin(t*4.4)+.14*((j?.call||0)>.2);
  submit('minerJaw7',mat(cap,T(0,-.112,.219),RX(jaw)),white,false,'capling_pileus');
@@ -14968,26 +15171,39 @@ function seatShoe(m,ground,up,scale=1,weight=1){
 Mesh.drawCapling=(o)=>{
  if(!o||!near(o)||!o.alive&&o.state!=='squashed')return;
  let w=pose(o),t=A.time,dead=w.dead,h=dead>.95?1.-.9*smooth(.3,.575,o.squashTimer):1;
- let ph=w.phase*TAU,step=sin(ph)*w.walk,side=cos(ph)*w.walk;
- let root=mat(T(o.x+o.w*.5,o.y+.005,o.z||0),RY((o.exhibit?.939:.871+.644*w.attend)*w.yaw),S((1+.316*dead)*h,(1.-.831*dead)*h,(1+.24*dead)*h));
+ const working=!!track(o).paws75;
+ let ph=w.phase*TAU,step=working?w.arm75:sin(ph)*w.walk,side=cos(ph)*w.walk;
+ wetCloth75(w);
+ let root=mat(T(o.x+o.w*.5,o.y+.005,o.z||0),RY(working?w.az75:(o.exhibit?.939:.871+.644*w.attend)*w.yaw),S((1+.316*dead)*h,(1.-.831*dead)*h,(1+.24*dead)*h));
  if(contacts.count<8)solePoint(root,.038,.013,.293,1.03,h);
- let strut=.124*step+.081*w.turn+.084*w.thrust,hop=.059*sq(side)-.038*w.land-.035*w.brake-.061*w.jobBend+.023*w.scare-.012*w.supply;
- const vest7=mat(root,T(0,hop,0),RY(.1*step),RZ(-strut));
+ let strut=.111*step+.081*w.turn+.062*w.thrust+.087*w.shift75+.153*w.shake75-.076*w.call75;
+ let hop=(working?.052*w.bob75:.059*sq(side))-.058*w.land-.026*w.brake-.053*w.jobBend+.023*w.scare-.012*w.supply-.067*w.hips75+.016*w.idle75+.042*w.look75-.034*w.dip75;
+ const vest7=mat(root,T(.031*w.shift75,hop,0),RY(.125*step+.173*w.reach75-.248*w.throw75),RZ(-strut),RX(.143*w.duck75+.091*w.throw75+.115*w.dip75));
  submit('minerVest7',vest7,white,true,'capling_pileus');
- let cap=mat(root,T(.021*step,.48+hop+.007*sin(t*4.84)-.037*w.bend+.027*w.flinch-.025*w.alarm,.013*w.interest),RZ(-strut),RY(.103*step+.196*w.turn+.252*w.scanX-.096*w.hunt*w.yaw),RX(.031+.352*w.jobBend-.172*w.scare+.045*sin(ph*2-.43)+.074*w.thrust*w.yaw+.421*w.aim+.087*w.sway-.164*w.alarm-.056*w.snuff),S(1.-.015*side+.062*w.land,1.-.044*cos(ph*2)*w.walk-.076*w.land-.034*w.brake+.024*w.whisk,1+.034*w.land));
- dressHand(o,w,cap,false);
+ let cap=mat(root,T(.017*step+.039*w.shift75,.48+hop+.007*sin(t*4.84)-.037*w.bend+.027*w.flinch-.025*w.alarm,.013*w.interest),RZ(-strut),RY(.066*step+.134*w.turn+.163*w.scanX+.819*w.swivel75+.377*w.shake75),RX(.031+.296*w.jobBend+.25*w.duck75-.174*w.look75+.143*w.throw75-.153*w.duck75-.131*w.reach75-.172*w.scare+.045*sin(ph*2-.43)+.074*w.thrust*w.yaw+.421*w.aim+.087*w.sway-.164*w.alarm-.056*w.snuff),S(1.-.015*side+.062*w.land,1.-.044*cos(ph*2)*w.walk-.076*w.land-.034*w.brake+.024*w.whisk,1+.034*w.land));
+ const jug=dressHand(o,w,cap,false);
  faceMiner7(cap,w,t,o,lash(o,w,t)*(1-dead));
  for(let i of [-1,1]){
    let thanks=max(0,o.order?.thanks||0),wave=thanks>1.072&&i===-1?smooth(1.072,1.417,thanks):0;
-   let arm=mat(vest7,T(i*.199,.326,.048),RZ(i*(.237+.18*w.scare+(.978+.44*sin(14*t))*wave)),RX(-.106+.627*i*step-.931*w.jobBend-.263*w.scare-.921*wave+.097*sin(5.13*t+i)),S(i,1,1));
+   const signaller=i===-1?max(wave,w.call75):0,clear=i===1?.73:1.;
+   let arm=mat(vest7,T(i*(.207+.066*w.duck75),.339+.042*w.look75+.086*w.duck75+.044*w.throw75,.048+.068*w.throw75+.146*w.duck75),
+     RZ(i*(.242+.181*w.scare+(.988+.39*sin(14*t))*signaller+.307*w.shake75+.123*w.look75)),
+     RX(-.106+.798*i*step-.831*w.jobBend-.176*w.scare-1.223*signaller+.097*sin(5.13*t+i)
+       -clear*(1.483*w.duck75+.643*w.brace75+.444*w.look75)-1.575*w.throw75-.711*w.reach75+.462*w.dip75+.85*w.hitch75),
+     S(i,1.+.321*w.throw75+.24*w.dip75,1));
+   if(jug)arm=grasp75(w,i,jug,arm);
    submit('minerGrips7',arm,white,true,'capling_pileus');
-  let gait=(w.phase+(i>0?0:.5))%1,[z,lift,tilt]=pawStep(gait,.906,root[8],.214);
-  let walk=w.walk*(1-dead);
-  let foot=mat(root,T(.154*i,.090+.118*walk*lift,z*walk-.025),RY(i*.217+.128*w.turn),RX(tilt*.84*walk));
-  seatShoe(foot,o.y,.127*lift*walk,1,h*(1.-dead));
+  let foot;
+  if(working&&dead<.013)foot=boot75(o,w,i,false);
+  else{
+    const gait=(w.phase+(i>0?0:.5))%1,[z,lift,tilt]=pawStep(gait,.906,root[8],.214),walk=w.walk*(1-dead);
+    foot=mat(root,T(.154*i,.090+.118*walk*lift,z*walk-.025),RY(i*.217+.128*w.turn),RX(tilt*.84*walk));
+    seatShoe(foot,o.y,.127*lift*walk,1,h*(1.-dead))
+  }
   if(contacts.count<7)solePoint(foot,-.076,.065,.154,1.38,h);
   submit('walkerFoot',foot)
  }
+ wetRun=-1;coalRun=0;
 };
 // Rivetback is a highline courier. Its retractable dispatch turbine doubles
 // as a riveted crash drum: six rubber shoes sit on the actual support plane.
@@ -15117,8 +15333,8 @@ function faceCourier(face,w,t,o,sight=1){
    const m=mat(face,T(i*.095,.048,.142),RY(i*.438),RX(-.179));
    realEye(mat(m,T(0,0,.026),S(.06,.064,.034)),i,1,t,w,y,0x563422);
    forge('dispatchBrow7',mat(m,T(0,.051+.013*w.alarm-.011*w.hunt,.042),RZ(i*(.047+.26*w.hunt-.324*w.alarm-.137*w.scanY)),S(i,1,1)));
-   let wave=-.104*w.whisk+.046*sin(t*4+i)+.103*i*w.turn;
-   forge('parcelEar7',mat(face,T(.133*i,.127,-.029),RY(.393*i),RZ(-i*(.288+wave+.226*w.air+.364*w.scare)),RX(-.246-.398*w.alarm+.317*w.hunt-.291*w.walk),S(i,1.045,1)))
+   let wave=-.134*w.whisk+.051*sin(t*4+i)+.103*i*w.turn+.379*i*w.flop75+.17*w.duck75-.143*w.look75;
+   forge('parcelEar7',mat(face,T(.133*i,.127,-.029),RY(.393*i),RZ(-i*(.288+wave+.226*w.air+.364*w.scare)),RX(-.246-.398*w.alarm+.317*w.hunt-.291*w.walk-.841*w.drive75-.386*w.rear75-.233*w.call75+.312*w.flop75),S(i,1.045,1)))
  }
 }
 const lightGold=0xffd680;
@@ -15135,13 +15351,20 @@ shape('riggerLeg7',()=>{
 Mesh.drawRivetback=o=>{
  if(!o||!o.alive||!near(o))return;
  let w=pose(o),s=w.shell,ph=w.phase*TAU,step=sin(ph)*w.walk,t=A.time;
+ const working=!!track(o).paws75;
+ if(working)step=w.arm75;
+ wetCloth75(w);
  let tremor=o.state==='shell_idle'?smooth(1.15,0,o.shellWakeTimer):0;
  let spin=w.tumble,roll=-.107*w.yaw*s*smooth(0,12,w.speed)+.068*tremor*sin(t*34)+w.bump*.267*w.yaw;
- let base=mat(T(o.x+o.w*.5,o.y+.005,o.z||0),RZ(roll),RY((.987+.579*w.attend)*w.yaw));
+ let base=mat(T(o.x+o.w*.5,o.y+.005,o.z||0),RZ(roll),RY(working?w.az75:(.987+.579*w.attend)*w.yaw));
  if(contacts.count<8)solePoint(base,.049,.013,.283+.097*s,.986);
- let y=.556-.072*w.jobBend+.034*w.scare+.047*sq(step)+.089*w.air-.072*w.land-.032*w.brake+.009*w.snuff-.046*w.alarm;
- let chest=mat(base,T(0,y,0),RZ(-step*.098-.064*w.turn),RY(.081*w.turn),RX(.116+.31*w.jobBend-.182*w.scare+.048*sin(t*3.7)+.087*w.thrust*w.yaw+.085*w.land));
- let shell=mat(base,T(0,mix(y+.088-.019*w.sway-.042*w.bend,.187,s),-.112*(1-s)),RY(spin),RX(mix(-1.25-.141*w.bend-.076*w.thrust*w.yaw,.05,s)),S(1.03+.18*s,1.02+.49*s,1.06+.11*s));
+ let y=.556-.063*w.jobBend+.032*w.scare+(working?.059*w.bob75:.047*sq(step))+.089*w.air-.083*w.land-.024*w.brake+.009*w.snuff-.036*w.alarm;
+ y+=.017*w.idle75+.038*w.look75-.116*w.hips75-.063*w.dip75;
+ const thrust=.102*w.duck75+.217*w.rear75+.372*w.drive75-.25*w.stop75+.228*w.throw75-.166*w.reach75+.253*w.dip75;
+ let chest=mat(base,T(.038*w.shift75,y,.047*w.drive75-.082*w.rear75+.076*w.throw75),
+   RZ(-step*.119-.068*w.turn-.078*w.shift75+.139*w.shake75),RY(.081*w.turn+.179*w.reach75-.281*w.throw75-.187*w.rear75+.224*w.drive75),
+   RX(.116+.309*w.jobBend-.118*w.scare+.038*sin(t*3.7)+.087*w.thrust*w.yaw+.084*w.land+thrust));
+ let shell=mat(base,T(0,mix(y+.088-.019*w.sway-.042*w.bend,.187,s),(-.112-.046*w.rear75+.055*w.drive75)*(1-s)),RY(spin+.032*w.flop75),RX(mix(-1.25-.141*w.bend-.076*w.thrust*w.yaw+.81*thrust,.05,s)),S(1.03+.18*s,1.02+.49*s,1.06+.11*s));
  // The six pads under the rim form a rolling support, not a fixed-height
  // cylinder. Project each ellipsoid on world up to stay seated on the floor.
  if(s>.54){
@@ -15154,7 +15377,7 @@ Mesh.drawRivetback=o=>{
    }
    shell[13]=mix(shell[13],o.y+.001-low+.096*w.bump*(1-w.bump)*2.48,smooth(.54,.955,s));
  }
- dressHand(o,w,chest,true);
+ const jug=dressHand(o,w,chest,true);
  submit('shell',shell,white,true,'boss_forge');
  let hue=State.levelIndex===1?[.834,.975,1.29]:State.levelIndex===2?[1.434,.851,.728]:white;
  submit('backPlate',mat(shell,RY((.25+abs(step)*1.2)*.051*cos(t*4.68)+.982*sin(.83*t)*.36+w.tumble*.34)),hue,true,'boss_forge');
@@ -15167,36 +15390,49 @@ Mesh.drawRivetback=o=>{
    let head=mat(chest,
      T(.022*sin(t*8)*peek, (.388+.013*sin(ph*2)+.013*w.flinch)*extend-fold*(y-.155),
        (.159+.022*w.hunt)*extend+fold*.201+.238*peek),
-     RY(extend*(-step*.119+.248*w.turn-.11*w.hunt*w.yaw+.413*w.scanX)+peek*(.135*sin(t*5.3)+.318*w.scanX)),
-     RX(extend*(-.213+.033*sin(t*6.19)+.614*w.aim+.142*w.bend-.049*w.sway-.182*w.alarm+.039*w.flinch)-fold*.127),
+     RY(extend*(-step*.119+.248*w.turn+.73*w.swivel75+.273*w.scanX+.422*w.shake75)+peek*(.135*sin(t*5.3)+.318*w.scanX)),
+     RX(extend*(-.213+.033*sin(t*6.19)+.614*w.aim-.137*w.look75+.151*w.duck75-.64*thrust+.142*w.bend-.049*w.sway-.182*w.alarm+.039*w.flinch)-fold*.127),
      S(neck,neck*(1.-.21*fold*extend*4),neck));
    faceCourier(head,w,t,o,smooth(.063,.455,neck))
  }
- if(s>.981)return;
+ if(s>.981){wetRun=-1;coalRun=0;return}
  forge('ventral',h);
  forge('harness',h,courierLoad(o));
  forge('routeFob',mat(h,T(0,.074,.263),RZ(.48*w.ring+step*.117),RX(-.142-.22*w.chain)),white,false);
- forge('ridgeBack',mat(h,T(0,-.224,-.103),RY(.247*sin(t*3.76)+.38*step+.17*w.ring),RX(-.389+.12*w.sway)));
+ forge('ridgeBack',mat(h,T(0,-.224,-.103),RY(.247*sin(t*3.76)+.38*step+.17*w.ring+.477*w.flop75),RX(-.389+.12*w.sway+.39*w.drive75-.23*w.stop75)));
  for(let i of [-1,1]){
-  let d=cos(ph+.398)*i*w.walk;
+  let d=working?step*i:cos(ph+.398)*i*w.walk;
   let attention=w.flex,shrug=w.flinch;
-  let arm=mat(h,T(.187*i,.135+.044*shrug+.008*d,.046),RZ(i*(.24+.115*attention+.143*w.alarm)),RX(-.923*w.jobBend-.467*w.scare+.741*d-.24+.202*w.thrust*w.yaw-.23*w.brake-.428*attention),RY(.092*w.turn));
-  let elbow=mat(arm,T(0,-.134,0),RY(-.26*i),RX(-.37-.213*(.5-d)-.47*attention-.135*shrug-.108*w.whisk));
+  const wave=i<0?w.call75:0,shield=i>0?w.duck75:.489*w.duck75;
+  let arm=mat(h,T(.19*i,.136+.042*shrug+.008*d+.058*shield,.046+.061*w.throw75),
+    RZ(i*(.24+.115*attention+.143*w.alarm+.746*wave+.264*w.shake75+.167*w.rear75)),
+    RX(-.891*w.jobBend-.317*w.scare+.889*d-.24+.192*w.thrust*w.yaw-.177*w.brake-.348*attention
+       -1.427*wave-1.028*shield+.614*w.dip75-.542*w.reach75-1.373*w.throw75+.617*w.rear75-.422*i*w.drive75+.938*w.hitch75),RY(.092*w.turn));
+  let elbow=mat(arm,T(0,-.134,0),RY(-.26*i),RX(-.37-.213*(.5-d)-.47*attention-.135*shrug-.108*w.whisk
+     -.321*shield+.57*w.dip75+.636*w.throw75-.329*w.rear75));
   let wrist=mat(elbow,T(0,-.134,0),RY(i*(.192-.25*attention)),RX(.06+.122*w.chain+.031*sin(5*t+i)));
+  if(jug)[arm,elbow,wrist]=grasp75(w,i,jug,arm,elbow,wrist);
   forge('humerus',mul(arm,S(i,1,1)));
   forge('bracer',mul(elbow,S(i,1,1)));
   forge('knuckle',mul(wrist,S(i,1,1)));
-  let g=(w.phase+(i<0?.5:0))%1;
-  let [z,lift,tilt]=pawStep(g,.976,base[8],.221),u=lift*w.walk;
-  let bootFrame=mat(base,T(.126*i,.078+.167*u+.29*s,z*w.walk*(1-s)),RY(.147*i),RX(.96*tilt*w.walk-.14*s),S(1.-s));
-  seatShoe(bootFrame,o.y,.135*u,.875,1-smooth(.001,.62,s));
+  let bootFrame,u;
+  if(working){
+    bootFrame=boot75(o,w,i,true);
+    u=clamp((i<0?w.Lh:w.Rh)*6.412)
+  }else{
+    const g=(w.phase+(i<0?.5:0))%1,[z,lift,tilt]=pawStep(g,.976,base[8],.221);
+    u=lift*w.walk;
+    bootFrame=mat(base,T(.126*i,.078+.167*u+.29*s,z*w.walk*(1-s)),RY(.147*i),RX(.96*tilt*w.walk-.14*s),S(1.-s));
+    seatShoe(bootFrame,o.y,.135*u,.875,1-smooth(.001,.62,s))
+  }
   if(contacts.count<7)solePoint(bootFrame,-.069,.054,.132,1.31,1.-s);
   let hip=point(h,[.115*i,-.138,-.011]),ankle=point(bootFrame,[0,.075,0]);
-  let knee=add(mid(hip,ankle,.52),vec(base,[.013*i*(1-s),.016,(.066+.052*u)*(1.-s)]));
+  let knee=add(mid(hip,ankle,.52),vec(base,[.013*i*(1-s),.016,(.066+.052*u+.047*w.hips75+.025*w.dip75)*(1.-s)]));
   submit('riggerLeg7',mat(lineM(ankle,knee),S(1.-s,len(sub(knee,ankle)),1.-s)),white,true,'boss_forge');
   submit('riggerLeg7',mat(lineM(knee,hip),S(1.1-s,len(sub(knee,hip)),1.1-s)),white,true,'boss_forge');
   submit('riggerBoot7',bootFrame)
  }
+ wetRun=-1;coalRun=0;
 };
  // Preserve the actual driveline and profile while tumbling.
 // Parts share a single centre of mass; the feet lag behind on impact.
@@ -15785,6 +16021,14 @@ function watchStep(o,r,w,type,side,state,h,load,v){
    lift=state==='notice'?.5-.41*cos(t*4.6):.18*scan;
    rise=state==='notice'?smooth(.26,.92,cos(t*4.6)):0;
    dx=5*side;
+  }else if(!big&&o.mind){
+   const m=o.mind;
+   dx=m.focusX-o.x-o.w*.5;dy=m.focusY-o.y-o.h*.733;
+   d=hypot(dx,m.focusZ-(o.z||0));
+   look=m.intent==='work'?.249:m.action==='turn'?.58:.978;
+   lift=clamp(atan2(dy,max(.437,d)),-.616,.676);
+   rise=max(m.flinch,w.duck75*.586,m.action==='notice'?.683:0,w.call75*.45);
+   call=max(call,m.flinch*.494)
   }else if(p&&!p.dead&&(!big||o.active)){
    dx=p.x+p.w*.5-o.x-o.w*.5;
    dy=p.y+p.h*.74-o.y-o.h*(big?.74:.72);
@@ -15811,7 +16055,8 @@ function watchStep(o,r,w,type,side,state,h,load,v){
  let tick=floor(t*1.782),unfocused=(1-.76*look)*(lab?.8:1);
  let watch=(hash(tick,~~(r.id*113))-.5)*.227*unfocused;
  let pitch=(hash(tick+7,123)-.48)*.17*unfocused;
- w.scanX=damp(w.scanX,watch+look*side*(big?.18:.258)+w.turn*.149,29.3,h);
+ const orbit=!lab&&!big&&o.mind?.action?clamp(wrap(atan2(dx,o.mind.focusZ-(o.z||0))-w.az75),-.59,.59)*.661:side*(big?.18:.258);
+ w.scanX=damp(w.scanX,watch+look*orbit+w.turn*.149,29.3,h);
  w.scanY=damp(w.scanY,pitch+look*lift*.54+.29*rise,25.8,h);
  w.hunt=damp(w.hunt,look,look>w.hunt?14:5,h);
  w.alarm=damp(w.alarm,rise,rise>w.alarm?18:6,h);
@@ -15836,7 +16081,7 @@ function watchStep(o,r,w,type,side,state,h,load,v){
 function lash(o,w,t){
  let j=o.exhibit?.216:hash(~~(o.patrolMax*3.1),47);
  let a=blink(t*(.81+.3*j),3.61*j);
- let strain=max(.78*w.shook,.14*w.stun,.68*w.wince);
+ let strain=max(.78*w.shook,.14*w.stun,.68*w.wince,abs(w.shake75||0)*.811,(w.splash75||0)*.476);
  if(o===State.boss&&(E.sceneMode||State.mode)==='boss_intro'&&!o.rematch){
    let q=w.filmTime;
    return clamp(.934-.64*smooth(.214,.412,q)*(1.-smooth(.506,1.09,q))
@@ -16234,20 +16479,25 @@ function cometTail(m,t,k=1){
 Mesh.drawSpark=o=>{
  if(!o||!o.alive||(!o.exhibit&&!near(o)))return;
  let t=A.time+(o.animTime||0),cx=o.x+o.w*.5,cy=o.y+o.h*.5,x=(State.player?.x||0)-cx;
- let a=o.exhibit?-.842:clamp(x*.201,-.841,.856);
- let dy=clamp(o.vy/12.8,-1,1),speed=dy*dy;
- let m=mat(T(cx,cy,o.z||0),RY(a+.102*sin(t*2.621)),RX(-.182*dy-.42*smooth(-.6,3.1,(State.player?.y||0)-cy)),RZ(.069*sin(t*7.16))),
-     root=mul(m,S(1.021-.089*speed,1.+.137*speed-.047*sin(t*13.),1.021-.089*speed));
- forge('basaltSeed',mat(root,RY(.093*sin(t*3.83)),RX(-.099*cos(t*6.17))));
- forge('meltMask',root);
+ const q=o.furnace75,warn=q?.warning||0,heat=q?.heat||0,shock=q?.bump||0,chill=clamp(q?.wet||0);
+ let a=o.exhibit?-.842:q?q.face:clamp(x*.201,-.841,.856);
+ let dy=clamp(o.vy/12.8,-1,1),speed=dy*dy,coil=.267*warn+.229*shock;
+ const swell=1+.76*coil-.091*speed;
+ cy+=.19*warn+.026*cos(t*13.6)*warn;
+ let m=mat(T(cx,cy,o.z||0),RY(a+.09*sin(t*2.621)),RX(-.281*dy-.246+.172*warn),RZ(.076*sin(t*7.16)+.263*shock)),
+     root=mul(m,S(swell,1.+.153*speed-.045*sin(t*13.)-coil,swell));
+ const glass=chill>0?-4.-chill:0;
+ submit('basaltSeed',mat(root,RY(.093*sin(t*3.83)),RX(-.099*cos(t*6.17))),white,true,'boss_forge',glass);
+ submit('meltMask',root,[1.+heat*.677,1.+warn*.32,1.+warn*.14],true,'boss_forge',glass);
  for(let i of [-1,1]){
-  let k=max(.29,blink(t,.362));
+  let k=max(.112,(1.-.573*chill-.566*shock)*max(.29,blink(t,.362)));
   forge('burnEye',mat(root,T(i*.128,.039,.269),RY(i*.46),RZ(i*.351),T(-.005*i,.007*sin(4.5*t)-.013*dy,.056),S(1.,k,1.)),white,false)
  }
  const tail=mat(root,RX(-PI*smooth(-5.6,9.1,o.vy)+.126*cos(t*3.67)-.056),RZ(.191*sin(t*6.18)));
- cometTail(tail,t,(o.exhibit?.626:.843)+(o.exhibit?.102:.316)*speed);
- let p=point(stageFrame||I,[cx,cy,.46]);
- E.addDynamicLight(p,[1,.319,.056],1.31+.258*sin(t*8.31),4.6)
+ if(!q?.plate&&chill<.924)cometTail(tail,t,((o.exhibit?.626:.843)+(o.exhibit?.102:.316)*speed+.29*heat)*(1.-.87*warn)*(1.-chill));
+ let p=point(stageFrame||I,[cx,cy,(o.z||0)+.46]);
+ if(chill>.017)E.addDynamicLight(p,[.146,.557,.968],.721*chill,1.628);
+ if(chill<.968)E.addDynamicLight(p,[1,.319,.056],(1.-.94*chill)*(1.31+.258*sin(t*8.31)+warn*.782+heat*.717),4.6)
 };
 // Pressurised ash wraps the wake. The stream is aligned to the full
 // 3-D velocity, even as a counter-shot curves round a shell or rebounds.
@@ -20031,6 +20281,17 @@ function breathJet(skull,w,b,t,open,inhale,bark){
  let length=(.14+.587*f+.358*sound*w.roar+.783*bark+.063*sin(24.*t))*gate;
  let a=point(skull,[0,-.351-open*.113,.204]);
  let lip=point(skull,[0,-.409-open*.063,.947]);
+ // A spent charge exhausts a short steam cone. Don't render a
+ // damaging-looking orange mouth jet over a harmless pressure release.
+ if(b.vent75>0){
+   const u=1.-b.vent75/(b.phase===3?.26:.34);
+   const pulse=(1.-smooth(.65,1.,u))*(.58+.42*smooth(0.,.19,u));
+   const nozzle=add(lip,[b.facing*(.298+.637*u),.083+.269*u,.218]);
+   SDR.airTube?.(a,lip,.212,.398,.48*pulse,[.29,.73,1.17]);
+   SDR.airTube?.(lip,nozzle,.128+.17*u,.276,.676*pulse,[.68,.936,1.242]);
+   E.addDynamicLight(lip,[.296,.641,1.],2.025*pulse,2.026);
+   return
+ }
  let sweep=breathSweep(b,w,lip,t);
  if(sweep>.014){
    let spit=point(skull,[0,-.424-open*.057,1.389]);
@@ -20121,9 +20382,42 @@ for(let name of ['drawDario','drawCapling','drawRivetback','drawBoss','drawSpark
 // Turntable in the title-screen Lab. It exercises the actual character rigs
 // and the live scene lighting, but never writes to a level's bodies or input.
 let stageFrame=null;
+// Exercise the same pose channels on a turntable without sampling the
+// live crew, spawning effects, draining water or advancing a combat timer.
+function studyCrew(o,i,k,h,t){
+ const m=o.mind||(o.mind={action:'',grip:0,wet:0,hot:0,flinch:0,soaked:0,focusX:2.25,
+   focusZ:.367,focusY:2.83,reason:'',scrape:false,draw:0,wind:0,pin:.56});
+ const j=o.order||(o.order={wet:i===2,stance:0,fear:0,loaded:false});
+ const a=t%2.86;
+ let target=k===1?i===1?2.22:2.47:0;
+ j.stance=j.fear=0;j.loaded=k===1;
+ o.facing=-1;o.display75=k===1||i===2&&k===6;
+ m.action=k===1?'carry':o.state==='notice'?'notice':'idle';
+ m.dipping=m.prep=m.release=m.wash=m.wet=m.soaked=m.flinch=m.draw=m.wind=0;
+ m.scrape=false;m.focusX=2.25;m.focusY=2.74;m.focusZ=.344;
+ if(i===1&&k===3){
+   m.action=a<.349?'notice':a<.647?'retreat':a<2.07?'shield':'search';
+   m.flinch=smooth(.51,.1,a);j.fear=.451*m.flinch;m.focusY=2.169;
+   m.focusZ=.58+.628*sin(2.484*a)
+ }else if(i===1&&k===4){
+   m.wet=1.-smooth(1.264,2.783,a);m.soaked=smooth(1.338,.158,a);
+   m.action=a<.368?'brace':a<1.34?'shake':'idle';m.wash=clamp(1.518-a)
+ }else if(i===2&&k===5){
+   m.action=a<.24?'notice':a<.8?'windup':a<1.251?'charge':a<1.71?'recover':'guard';
+   m.wind=clamp(.8-a,0,.56);m.scrape=m.action==='windup'&&a>.466;
+   target=m.action==='charge'?4.84:0;
+ }else if(i===2&&k===6){
+   m.action=a<.318?'listen':a<.738?'scoop':a<1.202?'prime':a<1.621?'throw':'idle';
+   m.dipping=clamp(a-.318,0,.42);m.prep=clamp(a-.738,0,.464);
+   m.focusY=2.054;m.release=clamp(1.744-a);m.draw=1;m.focusX=a<.738?2.974:2.009;
+   j.stance=a<.738?clamp(m.dipping*4.28):.369*smooth(1.545,1.197,a);
+   j.loaded=a>.733&&a<1.202;
+ }
+ o.vx=damp(o.vx,-target,target>3?16.93:12.66,h)
+}
 const Stage=SDR.Study={
  opened:false,index:0,loop:0,angle:.32,goal:.32,inertia:0,drag:null,subject:null,
- actions:[['Idle','Sprint','Fire suit','Jump'],['Idle','Patrol','Alert'],['Idle','Patrol','Shell','Spin','Alert'],['Idle','Patrol','Roar','Slam','Breath'],['Hover','Leap','Fall']],
+ actions:[['Idle','Sprint','Fire suit','Jump'],['Idle','Haul','Alert','Shield','Shake'],['Idle','Haul','Shell','Spin','Alert','Charge','Pour'],['Idle','Patrol','Roar','Slam','Breath'],['Hover','Leap','Fall','Warn','Quench']],
  rate:1,clock:0,elapsed:0,scale:1,lastLoop:0,
  sizes:[.994,1.312,.976,.344,1.226],
  get active(){return this.opened&&State.mode==='title'},
@@ -20161,13 +20455,16 @@ const Stage=SDR.Study={
    while(dt>1e-8){
      const h=min(dt,1/60);dt-=h;
      this.elapsed+=h;
-     o.vx=damp(o.vx,-target,10.21,h);
+     if(i!==1&&i!==2)o.vx=damp(o.vx,-target,10.21,h);
      if(i===4){
        o.vy=damp(o.vy,k===1?11:k===2?-11:.37,8.6,h);
        let loft=clamp(o.vy/11,-1,1);
        o.y=2.298+.062*sin(this.clock*2.21)+.146*loft;
        o.grounded=false;
        o.state="leaping";
+       const a=this.elapsed%2.16;
+       o.furnace75=k<3?null:{warning:k===3?smooth(.081,.762,a)*smooth(1.83,1.293,a):0,
+        wet:k===4?smooth(.0,.191,a)*smooth(1.95,.814,a):0,bump:k===4?smooth(.39,.017,a):0,heat:0};
        continue
      }
      if(i===3&&k===4){
@@ -20197,6 +20494,7 @@ const Stage=SDR.Study={
        if(cycle>3.19)o.state=cycle>4.08?'notice':'idle';
      }
      if(spin)o.state='shell_sliding';
+     if(i===1||i===2)studyCrew(o,i,k,h,this.elapsed);
      if(i===0&&k===2&&(this.elapsed%2.17)<h)track(o).shoot=.13;
      track(o).x=o.x-o.vx*h;
      motionStep(o,h,i)
@@ -21314,20 +21612,31 @@ function kitPos(o){
  return [o.x+.5*o.w-f*(high?.569:.497),o.y+(high?.728:.573),z-.14]
 }
 function dressHand(o,w,body,high){
- let j=o.order;
- if(!j||o.exhibit||w.shell>.116||w.dead>.14||!o.alive)return;
+ const j=o.order||(o.flask75?{wet:true}:null);
+ if(!j||o.exhibit&&!o.display75||w.shell>.116||w.dead>.14||!o.alive)return;
  const frame=high?mat(body,T(.037,.08,-.576),RZ(.062*w.turn+.044*w.whisk),RX(.123-.127*w.bend),S(1.14)):
     mat(body,T(.024,.069,-.448),RZ(.211*w.turn+.052*w.whisk),RX(.145-.167*w.bend),S(1.064));
  submit('carryFrame',frame,white,false,'wood_crate');
- let size=w.supply;
+ let size=max(w.supply,.87*w.held75),handle;
  if(size>.011){
    let cargo=mat(frame,T(0,.055+.019*w.sway,0),RZ(.133*w.ring+.137*w.turn),RX(-.136*w.thrust+.136*w.turn),S(1.261*size));
+   if(j.wet&&w.held75>.018){
+     const t=w.held75,u=w.pour75,d=w.dip75;
+     const height=mix(high?.545:.293,high?.783:.438,u);
+     const hand=mat(T(o.x+o.w*.5,o.y,o.z||0),RY(w.az75),
+       T(-.41*sin(PI*t),mix(height,.214,d),high?.369+.058*u:.291+.086*u),
+       RX(.052+u*1.491+2.316*d),RZ(-.154*w.ring),S((high?1.094:.893)*size));
+     const end=clamp(1.281*t);
+     for(let k=12;k<15;k++)hand[k]=mix(cargo[k],hand[k],end);
+     cargo=hand;handle=hand
+   }
    submit(j.wet?'waterBale':'coalBale',cargo,white,true,'wood_crate');
-   if(!j.wet&&size>.38){
+   if(!o.exhibit&&!j.wet&&size>.38){
      let c=point(cargo,[0.,.066,-.093]);
      E.addDynamicLight(c,[1.,.29,.057],.197*size,.71)
    }
  }
+ return handle
 }
 function staffYards(L,i){
  let count=0;
@@ -21372,6 +21681,8 @@ function staffYards(L,i){
       let pushBack=q?.0:zigzag?-.302:.0;
       let here=[x,2.003,z+pushBack],post={here,scale,clock:0,lit:0,wheel:0,loaded:k===0,wet:role,run:0,user:o,k};
       post.emit=add(here,[0,scale*(k?1.017:.843),.052]);
+      post.pilot75=!!(k&&role&&!q);
+      post.cold75=0;
       City.posts.push(post);
       j[k?'to':'from']=post;
       let mesh=k?'shiftKiln':role?'shiftPump':'shiftStocks';
@@ -21379,12 +21690,21 @@ function staffYards(L,i){
       const spot=add(here,[0,scale*.593,.132]);
       post.sensor=City.site(k?'grate':role?'pump':'coal',spot,.271*scale,role?'metal_pipe':k?'bridge_iron':'bark_wood',
       (a,owner,at,power,spread)=>{
-        if(post.clock>.53)return true;
+        if(post.clock>.53&&!post.pilot75)return true;
+        if(post.pilot75&&post.cold75<=0){
+          post.clock=1.4;post.lit=post.wheel=1;
+          post.fire75=City.scorch(post.emit,up,'coal',power,'oil',null,owner);
+          City.spark(post.emit,[1.,.514,.217],6);
+          City.sound('catch',post.emit,.414,.89,{gap:.243});
+          j.incident=2.63;
+          SDR.Events.emit('crew:grate',{pos:post.emit.slice(),worker:o.id});
+          return true
+        }
         post.lit=1.;post.clock=1.53;post.wheel=1.;
         City.scorch(post.emit,up,role?'water':'coal',power,role?'vent':'oil',null,owner);
         City.sound('latch',post.emit,.381,1.191,{at:.131,gap:.21});
         j.incident=2.671;return true
-      },{spread:!role,pickOnly:true,aimR:.214});
+      },{spread:!role,pickOnly:true,aimR:post.pilot75?.343:.214});
    }
  }
 }
@@ -21406,19 +21726,7 @@ function transferOrder(j,home){
     j.loaded=false;offerLoad(j,a,b,'drop')
  }
 }
-City.startle=function(pos,r,source){
- if(!this.carriers)return;
- for(let j of this.carriers){
-   let o=j.o;if(!o.alive||o.state!=='patrol')continue;
-   let d=hypot(o.x+.5*o.w-pos[0],o.y+.45-pos[1],(o.z||0)-pos[2]);
-   if(d>=r)continue;
-   j.fear=Math.max(j.fear,(1.-d/r)*.762+.212);
-   j.escape=pos[0]<o.x+o.w*.5?1:-1;
-   j.incident=2.114;
-   if(source==='boss')j.fear+=.149
-  signal7(j,pos,r,source);
- }
-};
+
 function tossSupply(j){
  const o=j.o,pos=kitPos(o),v=o.vx||o.facing*1.7;
  j.loaded=false;
@@ -21427,126 +21735,1024 @@ function tossSupply(j){
  if(j.wet){
    City.scorch(pos,Z,'water',.536,'water');
    City.pour([pos[0],o.y+.073,pos[2]],.594);
-   for(let s of City.scars)if(s.live&&s.flame&&len(sub(s.pos,pos))<1.674)City.douse(s);
+   for(let s of City.scars)if(s.live&&s.flame&&len(sub(s.pos,pos))<1.294&&Crew.open(...pos,...s.pos,.02,s.host))City.douse(s);
  }
 }
-City.route=function(o,dt,rate){
- const j=o.order,x=o.x+o.w*.5;
- j.fear=max(0,(j.fear||0)-dt);j.incident=max(0,j.incident-dt);
- j.cool=max(0,(j.cool||0)-dt);
- j.stance=damp(j.stance,0,6.7,dt);
- o.flared=max(0,(o.flared||0)-dt);
- if(j.pinned||j.operator7){
-   let job=crewPath7(o,j,dt,rate);if(job!==null)return job
+// Night shift / 7.5. Actors retain their job, not an endlessly flipping
+// direction. Sensing is staggered; support, contact and braking are 60 Hz.
+const Crew=SDR.Crew=(()=>{
+ const ctr=o=>o.x+o.w*.5, live=o=>o&&o.alive&&o.state==='patrol';
+ const ready=j=>j&&!j.pinned&&!j.operator7&&j.o.order===j&&live(j.o);
+ const valid=s=>s&&s.live&&s.flame&&s.mode!=='wick'&&s.age<s.life-.03&&City.scars.includes(s);
+ const bucket=.575;
+ const rng=(o,n)=>hash(~~(ctr(o)*239),47+n*159);
+ function mind(o){
+   if(o.mind)return o.mind;
+   const j=o.order,x=ctr(o),z=o.z||0,heavy=o.type==='rivetback';
+   const m={heavy,ticket:{},action:'',reason:'',intent:'',age:0,scan:.082*rng(o,2),
+     rank:j?.n??(21+floor(10*rng(o,6))),quirk:rng(o,7),accel:17,wet:0,wash:0,hot:0,
+     flinch:0,shock:0,recover:0,cool:0,silent:0,heard:0,track:0,aware:0,
+     focusX:x+o.facing,focusY:o.y+.6,focusZ:z,aimX:x,aimY:o.y,aimZ:z,
+     low:j?.low??o.patrolMin+o.w*.5+.03, high:j?.high??o.patrolMax-o.w*.5-.03,
+     base:j?.base??z,lane:z,loZ:o.crew?-o.crew.back+.536:-.91,hiZ:o.crew?-2.385:.91,
+     dir:o.facing,hold:0,step:0,end:x,release:0,grip:0,
+     behind:0,block:0,soaked:0,warn:0,rush:0,wind:0,prep:0,dipping:0,
+     listen:0,pass:0,guard:0,perch:0,self:0,calm:0};
+   Object.defineProperty(o,'mind',{value:m,writable:true,configurable:true});
+   return m
  }
- let near=j.low,far=j.high;
- // A just-woken shell may have been kicked all the way to another pier.
- // Its old job cannot pull it through a wall or across an unsupported gap.
- if(x<near-1.83||x>far+1.83){o.order=null;return null}
- if(j.fear>.172||o.flared>0){
-    j.wait=0;j.transfer=0;
-    if(j.phase==='serving')j.phase=j.loaded?'out':'home';
-    if(j.loaded&&j.fear>.898&&!j.wet)tossSupply(j);
-    j.scared=true;
- }else{
-    j.scared=false;
-    if(j.wet&&j.loaded&&!j.cool&&!j.wait&&o.grounded){
-      let target=null,dist=4.36;
-      for(let s of City.scars){
-        if(!s.flame||!s.live||s.mode==='wick'||s.age<.187||s.age>s.life-.38||s.claim||s.who==='boss')continue;
-        let d=hypot(s.pos[0]-x,s.pos[1]-o.y,s.pos[2]-(o.z||0));
-        if(d<dist){dist=d;target=s}
-      }
-      if(target){
-        j.cool=2.234;j.stance=1;j.wait=.562;j.span=.562;j.phase='douse';
-        j.loaded=false;target.claim=true;j.splash=target;
-        o.facing=Math.sign(target.pos[0]-x)||o.facing;
-        offerLoad(j,add(kitPos(o),[0,.232,0]),target.pos,'water');
-        return 0
-      }
-    }
+ function act(o,m,action,reason){
+   if(action===m.action&&reason===m.reason)return;
+   const last=m.action;
+   m.action=action;m.age=0;m.reason=reason;
+   SDR.Events.emit('crew:action',{worker:o.id,type:o.type,action,reason,last,pos:[ctr(o),o.y,o.z||0]})
  }
- if(j.wait>0){
-   j.wait=max(0,j.wait-dt);
-   let part=1.-j.wait/j.span;
-   j.stance=max(j.stance,smooth(.016,.382,part)*(1-smooth(.647,.971,part)));
-   if(!j.transfer&&part>.29&&j.phase!=='douse')transferOrder(j,j.pickup);
-   if(!j.wait){
-     j.cycle++;j.transfer=0;
-     j.phase=j.loaded?'out':'home';j.lead=j.loaded?j.forward:-j.forward;
-     o.facing=j.lead;o.pivot=1;j.hold=.079
+ function look(m,x,y,z){m.focusX=x;m.focusY=y;m.focusZ=z}
+ function face(o,dx){
+   if(abs(dx)<.09)return;
+   const f=dx>0?1:-1;
+   if(o.facing!==f){o.pivot=1;o.facing=f}
+ }
+ // Segment vs a *live* slab. Sight, danger and the low/high bucket arcs
+ // all use the same doors, destructibles and moving platforms as play.
+ function hit(s,x,y,z,dx,dy,dz,r,ignore){
+   if(!s||s===ignore||s.disabled||s.invisible||s.collapsed||s.intact===false)return false;
+   const left=s.x-r,right=s.x+s.w+r,bot=s.y-r,top=s.y+s.h+r;
+   if(x+max(0,dx)<left||x+min(0,dx)>right||y+max(0,dy)<bot||y+min(0,dy)>top)return false;
+   const mid=s.z||0,rad=(s.d||1.3)*.5+r;
+   if(z+max(0,dz)<mid-rad||z+min(0,dz)>mid+rad)return false;
+   let a=.001,b=.999;
+   if(abs(dx)>1e-6){const l=(left-x)/dx,h=(right-x)/dx;a=max(a,min(l,h));b=min(b,max(l,h))}
+   if(abs(dy)>1e-6){const l=(bot-y)/dy,h=(top-y)/dy;a=max(a,min(l,h));b=min(b,max(l,h))}
+   if(abs(dz)>1e-6){const l=(mid-rad-z)/dz,h=(mid+rad-z)/dz;a=max(a,min(l,h));b=min(b,max(l,h))}
+   return b>a
+ }
+ function open(x,y,z,X,Y,Z,r=0,skip){
+   const dx=X-x,dy=Y-y,dz=Z-z;
+   for(const group of City.mapBeds||[]){
+     if(!group)continue;
+     for(let i=0;i<group.length;i++)if(hit(group[i],x,y,z,dx,dy,dz,r,skip))return false
    }
-   return 0
+   const sys=State.level?.conduit;
+   return !(hit(sys?.rescue?.gate,x,y,z,dx,dy,dz,r,skip)||hit(sys?.drop,x,y,z,dx,dy,dz,r,skip))
  }
- if(j.hold>0){j.hold=max(0,j.hold-dt);return 0}
- if(j.queueTime>0){j.queueTime=max(0,j.queueTime-dt);return 0}
- let dir=j.scared?j.escape:(j.loaded?j.forward:-j.forward);
- let room=dir>0?far-x:x-near;
- let nearPost=1-smooth(.14,.994,max(0,room));
- if(room<.028&&o.grounded){
-    let blocked=j.scared;
-    if(!blocked){
-      j.wait=j.span=(j.loaded?.887:.967)+(j.compact?.31:.0)+.107*sin(.517*j.n+2.34*j.cycle);
-      j.pickup=!j.loaded;j.phase='serving';j.transfer=0;j.stance=0;
-    }else j.stance=.654;
-    return 0
+ function seen(o,p,body){
+   return open(ctr(o),o.y+.74*o.h,o.z||0,p[0],p[1]+.066,p[2],.012,body)
  }
- // Shift slightly aside on convergent runs. The porters move around one
- // another rather than occupying the same spot on the paving.
- let yieldZ=0;
- for(let other of City.carriers){
-   if(other===j||!other.o.alive||abs(j.base-other.base)>1.23)continue;
-   let d=abs(x-other.o.x-other.o.w*.5);if(d>2.386)continue;
-   let right=j.n>other.n?1:-1;yieldZ+=right*.411*(1-smooth(.621,2.286,d))
+ function arc(a,b,h,stop){
+   let x=a[0],y=a[1],z=a[2];
+   for(let i=1;i<=7;i++){
+     const t=i/7,u=mix(a[0],b[0],t),v=mix(a[1],b[1],t)+4*h*t*(1-t),w=mix(a[2],b[2],t);
+     if(!open(x,y,z,u,v,w,i===7?0:.034,i===7?stop:null))return false;
+     x=u;y=v;z=w
+   }
+   return true
  }
- let offset=o.crew?.338*sin(.94*x+.8*j.n):.092*sin(.881*x+j.n*.86);
- let home=j.base+offset+yieldZ-(o.crew?.28:.41)*nearPost;
- let low=o.crew?-o.crew.back+.564:-.791,high=o.crew?-2.389:.716;
- let dest=clamp(home,low,high);
- o.vz=damp(o.vz||0,clamp((dest-(o.z||0))*4.216,-1.467,1.467),12.64,dt);
- o.z=clamp((o.z||0)+o.vz*dt,low,high);
- let haste=j.scared?1.76:j.loaded?(o.crew?.916:.942):j.incident>.21?1.22:1.;
- o.facing=dir;
- return dir*rate*(o.crew?.706:1.)*haste*(.113+.887*smooth(.006,.487,room))
-};
-City.service=function(o,report,dt){
- const j=o.order;if(!j)return;
- const cx=o.x+o.w*.5;
- if(o.grounded&&(cx>j.high||cx<j.low)){
-    o.x=clamp(cx,j.low,j.high)-o.w*.5;o.vx*=.164
+ function toss(o,s){
+   const b=s.pos,x=ctr(o),y=o.y,z=o.z||0;
+   const d=hypot(b[0]-x,b[2]-z);
+   if(d>3.98||abs(b[1]-y)>2.18||!seen(o,b,s.host))return;
+   // The water leaves the front hand, not the cargo rack behind the body.
+   const a=[mix(x,b[0],min(.57,.56/max(.01,d))),y+.72*o.h+.037,mix(z,b[2],min(.58,.421/max(.01,d)))];
+   const h=.33+.121*d;
+   if(!open(x,y+.71*o.h,z,...a,.028))return;
+   const high=arc(a,b,h,s.host)?h:arc(a,b,.221,s.host)?.221:0;
+   if(high)return {from:a,high,span:.292+.049*d}
  }
- if(j.wait>0||j.hold>0)o.vz=damp(o.vz||0,0,21,dt);
- if(report.hitWallDir&&o.grounded&&abs(cx-(o.facing<0?j.low:j.high))>.032){
-    // Stacked debris may move the unloading point inwards.
-    if(o.facing<0&&cx<j.high-.05)j.low=cx;
-    if(o.facing>0&&cx>j.low+.05)j.high=cx
+ function release(m){
+   if(m.fire?.claim===m.ticket)m.fire.claim=null;
+   m.fire=null;m.pump=null;m.prep=m.draw=0;m.dipping=0;m.from=null
  }
- const step=hypot(o.x-o.stepX,(o.vz||0)*dt);
- j.distance=(j.distance||0)+step;
- if(o.grounded&&j.distance>(o.type==='rivetback'?.46:.422)){
-   j.distance=0;j.tap=(j.tap||0)+1;
-   const at=[o.x+o.w*.5+o.facing*.147,o.y+.017,(o.z||0)+(j.tap%2?-.12:.12)];
-   let rainy=(State.weather?.wetness||0)>.427||City.wetAt(...at)>.229;
-   City.press(at,.169);
-   if(abs(at[0]-State.player.x)<9.44){
-     if(rainy){
-       SDR.WX?.splash?.(...at,.333,.619);
-       SDR.Physics.spawnBurst('puddle_splash',at,2,{speed:1.22,scale:.448})
+ function cancel(j){
+   if(!j)return;
+   j.wait=j.hold=0;j.transfer=0;j.phase=j.loaded?'out':'home'
+ }
+ function offDuty(o){
+   const m=o.mind;
+   if(!m||m.asleep)return;
+   release(m);m.asleep=true;m.wind=m.rush=m.recover=m.track=m.hot=m.heard=m.shock=0;
+   m.saw=false;m.wash=0;m.danger=null;m.bath=null;
+   o.vz=0;
+   act(o,m,o.state.startsWith('shell')?'tuck':'down',o.state)
+ }
+ function alert(o,m,p,what,time,strength){
+   if(m.shock>time&&m.cause===what)return;
+   m.shock=max(m.shock,time);m.cause=what;m.flinch=max(m.flinch,strength);
+   m.hx=p[0];m.hy=p[1];m.hz=p[2];m.scan=0;
+   m.rush=m.wind=0;
+   if(m.fire)release(m);
+   if(o.order&&!o.order.operator7)cancel(o.order)
+ }
+ function soak(o,p,flow,first){
+   if(!o.alive||o.type==='cinderling')return;
+   const m=mind(o),r=SDR.Motion.track(o);
+   r.rinse=max(r.rinse||0,.468*flow);
+   m.wet=max(m.wet,flow);m.soaked=max(m.soaked,1.04*flow);
+   m.hot=max(0,m.hot-.65*flow);o.flared=0;
+   if(m.cause==='spark'||m.cause==='fire')m.shock=0;
+   if(!first||!live(o)||o.order?.pinned||m.wash>.1)return;
+   m.wash=.947;m.flinch=max(m.flinch,.56);m.heard=m.listen=0;
+   if(!m.fire)alert(o,m,p,'spray',.239+.093*flow,.87)
+ }
+ function singed(o,p,power){
+   if(!live(o))return;
+   const m=mind(o),s=power*(1.-.781*m.wet);
+   if(s<.357){
+     City.sound('quench',p,.334,1.41,{gap:.22});
+     SDR.Physics.spawnBurst('smoke',p,4,{speed:1.327,scale:.611});
+     m.wash=.66;alert(o,m,p,'steam',.381,.594);return
+   }
+   m.hot=1.763*s;o.flared=.608*s;
+   alert(o,m,p,'spark',.686*s,1.);
+   if(ready(o.order))signal7(o.order,p,3.8,'spark')
+ }
+ // Hearing records a position and a time-to-live, never a player handle.
+ function listen(o,m,p,cause,d,r){
+   if(m.saw||m.shock>.12||m.wind||m.rush||m.fire||m.silent>0||m.self>0)return;
+   const sharp=cause!=='step';
+   if(!sharp&&(m.heard>.78||m.track>0))return;
+   if(!open(ctr(o),o.y+o.h*.7,o.z||0,p[0],p[1]+.147,p[2])&&d>r*.47)return;
+   const fresh=m.heard<=0;
+   m.noise=cause;m.nx=p[0];m.ny=p[1];m.nz=p[2];m.heard=sharp?1.78:1.197;
+   if(fresh){m.listen=.221+.147*m.quirk;m.scan=0;m.silent=.434}
+ }
+ function sound(p,r,kind){
+   if(!p||!State.enemies||State.mode!=='playing')return;
+   for(const o of State.enemies){
+     if(!live(o)||o.order?.pinned||o.order?.operator7||abs(ctr(o)-p[0])>r)continue;
+     const d=hypot(ctr(o)-p[0],o.y+.26-p[1],(o.z||0)-p[2]);
+     if(d>=r)continue;
+     const m=mind(o);
+     if((kind==='slam'||kind==='collapse')&&d<2.633&&seen(o,p)){
+       alert(o,m,p,kind,.352,.927)
+     }else listen(o,m,p,kind,d,r)
+   }
+ }
+ SDR.Events.on('player:land',e=>{if(e.impactSpeed>5.6)sound(e.pos,min(7.63,1.37+.347*e.impactSpeed),'landing')});
+ SDR.Events.on('motion:footplant',e=>{if(e.speed>3.47)sound(e.pos,min(4.67,1.21+.384*e.speed),'step')});
+ SDR.Events.on('brick:fractured',e=>sound(e.pos,7.28,'collapse'));
+ SDR.Events.on('works:flush',e=>sound(e.pos,5.413,'valve'));
+ SDR.Events.on('boss:slam',e=>sound(e.pos,7.473,'slam'));
+ City.startle=function(pos,r,owner,kind){
+   if(!this.carriers||!State.enemies)return;
+   const cause=kind||(owner==='stomp'?'slam':owner==='steam'?'steam':'impact');
+   for(const o of State.enemies){
+     if(!live(o)||o.order?.pinned||abs(ctr(o)-pos[0])>=r)continue;
+     const d=hypot(ctr(o)-pos[0],o.y+.426-pos[1],(o.z||0)-pos[2]);
+     if(d>=r)continue;
+     const j=o.order,m=mind(o);m.scan=0;
+     if(!seen(o,pos)){if(cause!=='flyby')listen(o,m,pos,cause,d,r);continue}
+     if(cause==='water'){
+       if(m.self>0)continue;
+       if(d<.991)soak(o,pos,.58,true);
+       if(!m.fire&&d>1.09)listen(o,m,pos,'splash',d,r);
+       continue
      }
-     if(j.tap%2===0&&abs(o.vx)>.413)City.sound(rainy?'wet':o.crew?'wood':o.type==='rivetback'?'boot':'clod',at,.091+.015*abs(o.vx),o.type==='rivetback'?1.074:1.344,{low:true,gap:.108,gate:'walker'});
-     SDR.Events.emit('crew:step',{pos:at,material:report.surfaceMaterial})
+     if(cause==='fire'){
+       if(ready(j)&&!(j.wet&&j.loaded)&&!m.fire)signal7(j,pos,r,'fire');
+       continue
+     }
+     if(m.cause==='spark'&&m.hot>.431)continue;
+     if(cause==='flyby'){
+       if(!m.wind&&!m.rush&&d<1.33&&m.guard<=0){m.guard=.673;alert(o,m,pos,cause,.29,.744)}
+       continue
+     }
+     if(d>r*.77&&cause!=='slam'){listen(o,m,pos,cause,d,r);continue}
+     if(j){j.incident=1.83;j.fear=max(j.fear,.614)}
+     alert(o,m,pos,cause,(cause==='steam'?.428:.24)+.385*(1.-d/r),.874)
+   }
+ };
+ function message(sys,s){
+   const j=s.to,o=j.o;
+   if(!ready(j)||!s.from.o.alive)return;
+   const m=mind(o);j.call=.692;j.alarm=2.39;j.incident=2.284;
+   if(s.cause==='intruder'){
+     if(!m.saw)listen(o,m,s.origin,'call',s.dist,8);
+     return
+   }
+   if(j.wet&&s.cause==='fire'&&m.fire&&len(sub(s.origin,m.fire.pos))<1.1){
+     m.from=s.from;return
+   }
+   if(j.wet&&s.cause==='fire'&&!m.fire){
+     // The sender reports a location. Ownership and credit happen later,
+     // only after an unobstructed throw actually lands on that fire.
+     m.from=s.from;m.report=s.origin;m.warn=2.72;m.scan=0
+   }else{
+     listen(o,m,s.origin,'call',s.dist,8);
+     if(!j.wet&&s.cause==='fire'&&s.dist<3.17){
+       alert(o,m,s.origin,'call',.617,.557);
+       sys.tallies.abandon++;Flow.event('retreat',{from:o.id,lead:s.from.o.id})
+     }
    }
  }
-};
+ // A lift or timed gate may close after release. Sweep just this slice
+ // of the trajectory, not the whole arc again at its destination.
+ function travel(b,dt){
+   const t=clamp(b.age/b.span),prev=clamp((b.age-dt)/b.span);
+   const p=mid(b.from,b.to,prev),q=mid(b.from,b.to,t);
+   p[1]+=4*b.high*prev*(1-prev);q[1]+=4*b.high*t*(1-t);
+   if(open(...p,...q,t>=.999?0:.016,t>=.999?b.target?.host:null))return;
+   if(b.target&&b.target.claim===b.token)b.target.claim=null;
+   const floor=City.bedAt(p[0],p[2],p[1]+.023,p[1]-3.339);
+   b.to=p;b.target=null;b.age=b.span;
+   if(floor)b.to[1]=floor.y+floor.h+.025;
+   SDR.Physics.spawnBurst('puddle_splash',q,5,{speed:2.14,scale:.473});
+   SDR.Events.emit('crew:blocked',{worker:b.order.o.id,pos:q})
+ }
+ function arrive(b){
+   const s=b.target,j=b.order;
+   if(b.spill){
+     if(!b.tile||b.tile.collapsed||b.tile.disabled){
+       SDR.Events.emit('lava:impact',{x:b.to[0],z:b.to[2],speed:1.61,radius:.51,cooling:.82});
+       return
+     }
+     b.to[1]=b.tile.y+b.tile.h+.013;City.pour(b.to,1.369,true);return
+   }
+   if(s&&s.claim===b.token){
+     s.claim=null;
+     if(valid(s)&&len(sub(s.pos,b.to))<.58){
+       if(j.o.mind)j.o.mind.self=.281;
+       City.douse(s,b.to);
+       const sys=Flow.scene;
+       if(b.help&&sys){
+         sys.tallies.aid++;Flow.event('aid',{from:j.o.id,to:b.help.o.id,kind:'bucket'});
+         b.help.safe=1.41
+       }
+       SDR.Events.emit('crew:doused',{worker:j.o.id,pos:b.to.slice(),assisted:!!b.help})
+     }
+   }
+   if(b.to[1]<3.31)City.pour(b.to,bucket)
+ }
+
+
+ // Find drinkable depth on this pier. Prefer the nearest *reachable*
+ // piece of current; a sheen of rain can slow a boot, not fill a pail.
+ function source(o,m,near){
+   const x=ctr(o),y=o.y,z=o.z||0;
+   let best=near,spot=null;
+   for(const b of SDR.Runoff.reaches){
+     if(abs(x-b.cx)>best+.74||abs(y-b.y)>.164)continue;
+     const X=clamp(b.cx,m.low+.041,m.high-.041);
+     for(let k=0;k<5;k++){
+       const v=clamp(z+(k===1?.389:k===2?-.389:0),m.loZ+.137,m.hiZ-.137);
+       const u=clamp(X+(k===3?.267:k===4?-.267:0),m.low+.027,m.high-.027);
+       const d=hypot(u-x,v-z);
+       if(d>=best||!SDR.Runoff.scoop(u,y,v,bucket,false))continue;
+       if(!open(x,y+.257,z,u,y+.257,v,.108))continue;
+       best=d;spot=[u,y,v]
+     }
+   }
+   return spot
+ }
+ function hazards(o,m,x,y,z){
+   // Only sample bodies headed into this lane. A held-up bolt and a
+   // harmless particle behind a wall must not send the whole crew running.
+   if(m.shock>.108||m.guard>0||m.rush||m.wind||m.fire||!o.grounded)return;
+   const overhead=State.player;
+   if(overhead&&!overhead.dead&&abs(x-ctr(overhead))<1.07&&overhead.y>y+.325&&overhead.vy<0)return;
+   let soon=.384,X,Y,Z,kind='';
+   for(const e of State.enemies){
+     if(!e.alive||e===o||e.state!=='shell_sliding'||abs(x-ctr(e))>5.21||abs(e.y-y)>.67||abs(e.z-z)>.79)continue;
+     const t=(x-ctr(e))/e.vx;
+     if(t>.083&&t<soon){soon=t;X=ctr(e);Y=e.y+.293;Z=e.z;kind='shell'}
+   }
+   for(const e of State.projectiles||[]){
+     if(e.dead||e.active===false||abs(x-e.x)>7.2||abs(e.vx)<.33||abs(x-e.x)<.59)continue;
+     const t=(x-e.x)/e.vx;
+     if(t<.057||t>soon)continue;
+     const gap=e.y+e.vy*t+.5*(e.g||0)*t*t-y;
+     if(gap<-.26||gap>o.h+.29||abs((e.z||0)+(e.vz||0)*t-z)>.674)continue;
+     if(!open(x,y+o.h*.6,z,e.x,e.y,e.z||0))continue;
+     soon=t;X=e.x;Y=e.y;Z=e.z||0;kind=e.owner==='boss'?'blast':'incoming'
+   }
+   const list=SDR.Physics.getBodies();
+   for(let i=0;i<list.length;i++){
+     const a=list[i];
+     if(!a.active||a.sleeping||a.radius<.081||abs(a.pos[0]-x)>3.82||abs(a.pos[2]-z)>1.68||a.pos[1]<y+.302)continue;
+     const v=a.vel,b=a.pos,dx=x-b[0],dy=y+o.h*.47-b[1],dz=z-b[2];
+     const v2=v[0]**2+v[1]**2+v[2]**2;if(v2<10.2)continue;
+     const t=(dx*v[0]+dy*v[1]+dz*v[2])/v2;
+     if(t<.058||t>soon||hypot(dx-t*v[0],dy-t*v[1]+6*t*t,dz-t*v[2])>.5+a.radius||!seen(o,b))continue;
+     soon=t;X=b[0];Y=b[1];Z=b[2];kind='debris'
+   }
+   if(!kind)return;
+   m.guard=.793;
+   // An arm comes up, but a normal shot still connects. Only heavy,
+   // slower hazards give enough warning to make a lateral step.
+   alert(o,m,[X,Y,Z],kind,soon+.167,.819)
+ }
+ function survey(o,m,j,x,y,z){
+   const p=State.player,far=!p||abs(ctr(p)-x)>13.88;
+   m.scan=far?.306+.074*m.quirk:.076+.037*m.quirk;
+   m.saw=false;
+   if(!far&&!p.dead&&State.mode==='playing'&&!o.rescue7){
+     const px=ctr(p),pz=p.z||0,dx=px-x,dz=pz-z,dy=p.y-y;
+     const d=hypot(dx,dz,dy*.804);
+     // Facing and peripheral motion matter. Tall occluders hide both
+     // targets, while the upper test lets a head peek over a short sill.
+     const distant=abs(px-clamp(px,m.low,m.high))>3.068&&abs(p.vx)<.196&&abs(p.vz||0)<.196&&p.grounded;
+     if(!distant)m.perch=m.calm=0;
+     if(!(distant&&m.calm>0)&&d<(m.heavy?6.06:5.417)&&dx*o.facing>-(abs(dz)*.44+1.36)&&abs(dz)<3.82&&
+        (open(x,y+o.h*.756,z,px,p.y+p.h*.577,pz,.034)||
+         open(x,y+o.h*.841,z,px,p.y+p.h*.896,pz,.027))){
+       if(distant){
+         m.perch+=m.scan;
+         if(m.perch>1.36){m.perch=0;m.calm=5.71;m.track=.38}
+       }
+       if(!m.calm){
+         if(!m.track){
+           m.aware=.243+.154*m.quirk;m.silent=1.06;
+           if(!m.fire&&!m.shock&&ready(j)&&!j.alarm&&d<4.921)signal7(j,[px,p.y,pz],5.7,'intruder')
+         }
+         m.saw=true;m.heard=m.listen=0;m.track=1.551+.384*m.quirk;
+         m.aimX=px;m.aimY=p.y;m.aimZ=pz;m.above=dy>.597;
+         m.falling=dy>.386&&p.vy<0
+       }
+     }
+   }
+   if(!far)hazards(o,m,x,y,z);
+   m.danger=null;
+   let risk=Infinity,best=Infinity,target=null,well=null;
+   const can=j?.wet&&!j.cool&&!m.hot&&!m.fire&&!m.shock&&!m.wind&&!m.rush&&!m.recover&&o.grounded;
+   for(const s of City.scars){
+     if(!s.live||!s.flame||s.mode==='wick'||s.age>=s.life-.03)continue;
+     const b=s.pos;if(abs(x-b[0])>6.9||abs(y-b[1])>2.16)continue;
+     const d=hypot(b[0]-x,b[1]-y-.213,b[2]-z);
+     if(d>6.89||!seen(o,b,s.host))continue;
+     if(d<risk&&abs(b[1]-y)<o.h+.493&&d<2.24+.73*s.radius+(m.avoid===s&&m.action==='shield'?.594:0)){m.danger=s;risk=d}
+     if(!can||s.claim||s.who==='boss'||d>5.81||s.age>s.life-.823)continue;
+     const tLeft=s.life-s.age,aid=m.warn>0&&len(sub(b,m.report))<1.061;
+     const rank=d-(aid?3.5:0)-.16*s.power;
+     if(rank>=best||max(0,d-3.61)>.83*max(0,tLeft-.73)*2.54)continue;
+     if(!j.loaded){
+       if(well===null)well=source(o,m,min(2.58,(tLeft-1.278)*1.872))||false;
+       if(!well||hypot(b[0]-well[0],b[2]-well[2])>4.27)continue
+     }
+     if(d<3.975&&!toss(o,s))continue;
+     if(d>=3.975&&(abs(b[0]-clamp(b[0],m.low,m.high))>3.49||abs(b[2]-clamp(b[2],m.loZ,m.hiZ))>3.39))continue;
+     best=rank;target=s
+   }
+   if(target){
+     m.fire=target;target.claim=m.ticket;m.draw=0;m.pump=j.loaded?null:well;
+     if(m.warn<=0||len(sub(target.pos,m.report))>=1.061)m.from=null;
+     cancel(j);m.prep=m.dipping=0;m.deadline=2.91
+   }
+   if(m.hot>.16&&!m.bath)m.bath=source(o,m,min(3.42,2.569*m.hot));
+   // A diagonal jet sweeps across both lanes. Choose the dry side
+   // of its path, not the first drop near the nozzle. A worker upstream
+   // and one near the landing spray may need opposite escape routes.
+   const previous=m.jet;
+   m.jet=null;
+   for(const b of SDR.Runoff.reaches){
+     if(b.jetAge>1.632||abs(b.cx-x)>3.34||abs(b.y-y)>.24)continue;
+     const a=b.tap,dx=b.strike[0]-a[0],dz=b.strike[2]-a[2];
+     const t=clamp(((x-a[0])*dx+(z-a[2])*dz)/(dx*dx+dz*dz),.046,1);
+     const u=a[0]+t*dx,v=a[2]+t*dz;
+     if(hypot(x-u,z-v)>(previous===b.cx?1.91:1.344))continue;
+     const front=b.jetAge<.51&&b.column[1]>.019&&b.cut>t-.061;
+     if(!front&&b.column[round(t*(b.column.length-1))]<.019)continue;
+     if(!open(x,y+.53,z,u,b.y+.316,v,.02))continue;
+     m.jet=b.cx;m.jx=u;m.jz=v;
+     if(previous!==b.cx){
+       const side=dx*(z-a[2])-dz*(x-a[0]);
+       m.bank=side<0?m.loZ:m.hiZ
+     }
+     break
+   }
+ }
+ // Steering intents are converted to bounded speed requests later. There
+ // is no position correction toward a job (including after shell travel).
+ function go(m,x,z,speed,why){
+   m.end=clamp(x,m.low,m.high);m.lane=clamp(z,m.loZ,m.hiZ);m.pace=speed;m.intent=why
+ }
+ function quench(o,m,j,x,y,z,dt,rate){
+   const s=m.fire;if(!s)return false;
+   m.deadline-=dt;
+   if(!valid(s)||s.claim!==m.ticket||!ready(j)||m.deadline<0||!seen(o,s.pos,s.host)){
+     release(m);m.scan=0;return false
+   }
+   const b=s.pos;
+   if(!j.loaded){
+     const v=m.pump;
+     if(!v||!SDR.Runoff.scoop(...v,bucket,false)){
+       j.cool=.288;release(m);return false
+     }
+     look(m,...v);const dx=v[0]-x,dist=hypot(dx,v[2]-z);
+     if(dist>.268){
+       act(o,m,'fetch','current');go(m,v[0],v[2],rate*1.271,'water');face(o,dx)
+     }else{
+       act(o,m,'scoop','current');go(m,x,z,0,'water');
+       m.dipping+=dt;j.stance=clamp(m.dipping*4.28);
+       if(m.dipping>.416){
+         if(!SDR.Runoff.scoop(...v,bucket)){release(m);return false}
+         j.loaded=true;m.dipping=0;m.pump=null;m.draw=1;
+         City.sound('jug',v,.313,1.066,{gap:.146});
+         SDR.WX?.splash?.(...v,.443,.638);
+         SDR.Physics.spawnBurst('puddle_splash',v,4,{speed:1.572,scale:.527})
+       }
+     }
+     return true
+   }
+   const dx=b[0]-x,dz=b[2]-z,dist=hypot(dx,dz);
+   look(m,...b);face(o,dx);
+   if(dist>3.926){
+     act(o,m,'approach','fire');
+     go(m,b[0]-.832*dx/dist,b[2]-.84*dz/dist,1.167*rate,'fire');
+     return true
+   }
+   act(o,m,'prime','fire');go(m,x,z,0,'aim');
+   m.prep+=dt;j.stance=.369*smooth(.035,.239,m.prep);
+   if(m.prep<.453)return true;
+   const info=toss(o,s);
+   if(!info){j.cool=.456;release(m);return false}
+   j.loaded=false;j.cool=1.32;j.phase='douse';j.incident=1.58;
+   offerLoad(j,info.from,b,'water');
+   const flight=City.hauls[City.hauls.length-1];
+   flight.high=info.high;flight.span=info.span;flight.target=s;flight.help=m.from;
+   s.claim=flight.token={};release(m);m.release=.544;
+   act(o,m,'throw','fire');
+   return true
+ }
+ function escape(o,m,j,x,y,z,rate){
+   const s=m.danger;
+   if(m.hot>.092&&m.bath){
+     const v=m.bath;look(m,...v);
+     if(abs(x-v[0])<.289&&abs(z-v[2])<.324&&SDR.Runoff.filmAt(x,y,z)>.209){
+       soak(o,v,.94,true);m.hot=0;m.bath=null;
+       City.sound('quench',v,.326,1.20,{gap:.231});
+       SDR.Physics.spawnBurst('smoke',v,5,{speed:1.047,scale:.554});
+       act(o,m,'cool','current');go(m,x,z,0,'cool');return true
+     }
+     act(o,m,'cool','spark');go(m,v[0],v[2],rate*1.492,'current');face(o,v[0]-x);
+     return true
+   }
+   if(!m.shock&&valid(s)){
+     const b=s.pos,dx=b[0]-x,dz=b[2]-z;
+     const d=hypot(dx,dz),r=.59+min(.79,.705*s.radius);
+     const holding=m.action==='shield'&&m.avoid===s;
+     // Don't reverse the decision as the dodge itself moves the worker
+     // just outside the heat radius. Walk out of the shield on a wider arc.
+     if(d<r+(holding?1.829:1.244)){
+       let seek=j?(j.loaded?j.forward:-j.forward):o.facing;
+       const along=!!m.saw&&(m.aimX-x)*dx>0&&abs(m.aimZ-b[2])<1.27;
+       const toward=seek*dx>0||along;
+       if(along)seek=Math.sign(dx)||seek;
+       if(toward||d<r+.16||holding&&d<r+.742){
+         cancel(j);look(m,...b);
+         if(j&&!j.wet&&j.loaded&&d<r+.08)tossSupply(j);
+         if(!m.pass||m.avoid!==s){
+           m.avoid=s;m.pass=1.23;
+           m.side=abs(m.loZ-b[2])>abs(m.hiZ-b[2])?m.loZ:m.hiZ
+         }
+         if(toward&&abs(m.side-b[2])>r-.105&&
+             (seek>0?m.high-b[0]:b[0]-m.low)>.352){
+           const slow=abs(z-b[2])<r-.168&&abs(dx)<r+.092;
+           act(o,m,'skirt','fire');go(m,slow?x:seek>0?m.high:m.low,m.side,rate*.952,'detour');
+           face(o,seek);return true
+         }
+         const away=dx>0?-1:1;
+         const far=x+away*max(0,1.785+r-d);
+         const shield=d>r+(m.action==='shield'?.317:.634);
+         act(o,m,shield?'shield':'retreat','fire');
+         go(m,far,m.side,shield?0:rate*1.258,'heat');
+         face(o,shield?dx:away);return true
+       }
+     }
+   }
+   if(!m.shock)return false;
+   const c=m.cause,dx=m.hx-x,dz=m.hz-z;
+   const dodge=c==='debris'||c==='shell'||c==='blast'||c==='spray';
+   const brace=c==='flyby'||c==='incoming'||c==='slam'||c==='collapse'||(m.heavy&&c!=='spark'&&!dodge);
+   let lane=dodge?(dz>0?m.loZ:m.hiZ):z;
+   if(dodge&&abs(lane-z)<.183)lane=dz>0?m.hiZ:m.loZ;
+   if(j){j.scared=true;j.fear=max(j.fear,m.shock);if(j.loaded&&!j.wet&&m.hot>1.04)tossSupply(j)}
+   look(m,m.hx,m.hy,m.hz);face(o,brace||dodge?dx:-dx);
+   act(o,m,brace?'brace':dodge?'sidestep':'retreat',c);
+   go(m,brace||dodge?x:x+(dx>0?-1.82:1.82),lane,rate*1.414,dodge?'sidestep':brace?'cover':'flee');
+   return true
+ }
+
+ // Decisions commit before motion. A shoulder check can be baited:
+ // there is no retargeting a running charge or dodging a descending boot.
+ function encounter(o,m,j,x,y,z,dt,rate){
+   if(m.wind>0||m.rush>0){
+     look(m,m.markX,y+.67,m.markZ);
+     if(m.wind>0){
+       m.wind=max(0,m.wind-dt);
+       if(!m.scrape&&m.wind<m.pin*.614){
+         m.scrape=true;
+         const foot=[x-o.facing*.276,y+.026,z+.103];
+         const wet=m.grip>.154;
+         if(abs(State.player.x-x)<10.){
+           City.sound(wet?'wet':'boot',foot,.213,.786,{gap:.29});
+           SDR.Physics.spawnBurst(wet?'puddle_splash':'mortar_dust',foot,wet?6:3,{speed:1.116,scale:.396});
+           SDR.Events.emit('crew:step',{worker:o.id,pos:foot,material:m.material,wet:m.grip,drag:true})
+         }
+       }
+       act(o,m,'windup','challenge');go(m,x,z,0,'plant');
+       if(!m.wind){m.rush=.455;m.cool=2.638;m.recover=0;m.scrape=false}
+     }else{
+       m.rush=max(0,m.rush-dt);act(o,m,'charge','challenge');
+       go(m,m.markX,m.markZ,rate*1.883,'commit');
+       if(!m.rush||abs(x-m.end)<.082||m.block){m.rush=0;m.recover=.443}
+     }
+     return true
+   }
+   if(m.recover>0){
+     act(o,m,'recover','challenge');go(m,x,z,0,'brake');return true
+   }
+   if(m.saw||m.track>0){
+     const dx=m.aimX-x,dy=m.aimY-y,dz=m.aimZ-z,d=hypot(dx,dz);
+     if(!m.saw&&(m.track<.44||d<.39||m.action==='search')){
+       act(o,m,'search','lost');
+       look(m,x+o.facing*(.32+1.04*cos(m.age*4.71)),y+.57,z+.69*sin(5*m.age));
+       go(m,x,z,0,'search');
+       return true
+     }
+     if(j)cancel(j);
+     look(m,m.aimX,m.aimY+.796,m.aimZ);
+     if(!m.saw){
+       act(o,m,'investigate','last sight');
+       face(o,dx);go(m,m.aimX,m.aimZ,rate*.672,'memory');return true
+     }
+     if(m.above&&d<1.128&&m.falling){
+       act(o,m,'brace','overhead');go(m,x,z,0,'tuck');return true
+     }
+     if(abs(dx)>.41||m.behind<=0){
+       if(abs(dx)>.21){face(o,dx);m.behind=.221}
+     }
+     if(m.aware>0){
+       act(o,m,'notice','sight');go(m,x,z,0,'orient');return true
+     }
+     if(m.heavy){
+       const dir=Math.sign(dx);
+       const room=dir>0?m.high-x:x-m.low;
+       if(!m.cool&&!m.block&&!valid(m.danger)&&o.grounded&&d>1.09&&d<3.48&&room>.923&&abs(dy)<.481&&abs(dz)<.548&&
+          open(x,y+.429,z,x+dir*min(room,d),y+.429,z,.257)){
+         m.wind=.486+.089*m.quirk;
+         m.markX=clamp(x+dir*min(2.042,d+.336),m.low,m.high);m.markZ=z;
+         o.facing=dir;m.pin=m.wind;
+         act(o,m,'windup','challenge');go(m,x,z,0,'plant');
+         City.sound('iron',[x,y+.337,z],.169,.806,{low:true,gap:.42});
+         return true
+       }
+       // Separate enter/leave radii. A neighbour nudging this guard
+       // at the edge of reach should not restart the pose each tick.
+       const guard=d<(m.action==='guard'?2.014:1.67)||m.above||m.cool>1.33||valid(m.danger);
+       act(o,m,guard?'guard':'intercept','sight');
+       go(m,guard?x:m.aimX-.71*dir,guard?z:m.aimZ,rate*.748,'block');
+       return true
+     }
+     // A small stoker would rather keep its cargo than fight. Empty
+     // hands close in at a slant, but never chase beyond this worksite.
+     const stepBack=d<(m.action==='backstep'?2.258:1.984)&&j?.loaded&&!m.above;
+     const crowded=d<(m.action==='guard'?1.526:1.28)||m.above;
+     const away=dx>0?-1:1;
+     const trail=m.quirk>.5?.381:-.381;
+     if(stepBack){
+       act(o,m,'backstep','protect load');
+       go(m,x+away*.867,z*.57+trail,rate*.758,'space')
+     }else if(crowded){
+       act(o,m,'guard','sight');go(m,x,z,0,'plant')
+     }else{
+       act(o,m,j?.loaded?'watch':'intercept','sight');
+       const hold=j?.loaded&&d<3.218;
+       go(m,hold?x:m.aimX+away*1.16,hold?z:m.aimZ+trail,rate*(j?.loaded?.622:.96),'flank')
+     }
+     return true
+   }
+   if(m.heard>0){
+     const dx=m.nx-x,dz=m.nz-z;
+     const pause=m.listen>0||hypot(dx,dz)<.719||!!m.block;
+     look(m,m.nx,m.ny+.17,m.nz);
+     if(m.listen<.157)face(o,dx);
+     if(j?.wait&&j.transfer)return false;
+     if(j)cancel(j);
+     act(o,m,pause?'listen':'investigate',m.noise);
+     go(m,pause?x:m.nx,pause?z:m.nz,rate*.612,'noise');return true
+   }
+   return false
+ }
+ function duty(o,m,j,x,y,z,dt,rate){
+   if(m.jet&&m.wash<.153){
+     const lane=m.bank;
+     act(o,m,'skirt','jet');look(m,m.jx,y+.368,m.jz);
+     go(m,x,lane,rate*.724,'spray');return
+   }
+   if(!j){
+     // Arena guards protect the landing the boss actually dropped them
+     // on. A kicked shell that woke elsewhere gets a new local post.
+     if(m.hold>0){act(o,m,'watch','post');go(m,x,z,0,'watch');look(m,x+o.facing*1.5,y+.63,m.base);return}
+     const dest=m.dir>0?m.high:m.low;
+     if(abs(x-dest)<.133||m.block){
+       m.hold=.628+m.quirk*.693;m.dir*=-1;
+       go(m,x,z,0,'turn');return
+     }
+     face(o,m.dir);look(m,dest,y+.507,m.base);
+     act(o,m,'return','post');go(m,dest,m.base,rate*.692,'post');return
+   }
+   if(j.wait>0){
+     j.wait=max(0,j.wait-dt);
+     const part=1-j.wait/j.span;
+     const b=(j.pickup?j.from:j.to).emit;
+     look(m,...b);go(m,x,z,0,'transfer');
+     act(o,m,j.pickup?'lift':'unload',j.key);
+     j.stance=max(j.stance,smooth(.016,.382,part)*(1-smooth(.647,.971,part)));
+     if(!j.transfer&&part>.337)transferOrder(j,j.pickup);
+     if(!j.wait){
+       j.cycle++;j.transfer=0;j.phase=j.loaded?'out':'home';j.lead=j.loaded?j.forward:-j.forward;
+       j.hold=.121+.094*m.quirk
+     }
+     return
+   }
+   const dir=j.loaded?j.forward:-j.forward,post=j.loaded?j.to:j.from;
+   const goal=dir>0?m.high:m.low,room=(goal-x)*dir;
+   if(j.hold>0||j.queueTime>0){
+     j.hold=max(0,j.hold-dt);j.queueTime=max(0,j.queueTime-dt);
+     look(m,x+dir,y+.666,m.base);act(o,m,'turn','work');go(m,x,z,0,'turn');return
+   }
+   if(room<.048&&o.grounded&&abs(o.vx)<.589){
+     j.wait=j.span=(j.loaded?.888:.963)+(j.compact?.277:0)+.111*sin(.517*j.n+2.34*j.cycle);
+     j.pickup=!j.loaded;j.phase='serving';j.transfer=0;
+     go(m,x,z,0,'stop');look(m,...post.emit);return
+   }
+   // Recheck obstructions instead of shortening the route forever after
+   // the first wall contact. A stoker waits at a missing span.
+   if(m.action==='inspect'&&m.bad===dir&&m.block<=0){
+     const edge=x+dir*(o.w*.5+.244);
+     const clear=m.barrier==='ledge'?City.bedAt(edge,z,y+.151,y-.229):
+       open(x,y+.318,z,edge,y+.318,z,.047);
+     if(!clear)m.block=.161
+   }
+   if(m.block&&m.bad===dir){
+     act(o,m,'inspect',m.barrier);go(m,x,m.base,0,'wait');look(m,x+dir*.7,y+.081,z);
+     return
+   }
+   const nearPost=1-smooth(.152,1.27,room);
+   const offset=o.crew?.317*sin(.94*x+.8*j.n):.115*sin(.881*x+j.n*.86);
+   const lane=m.base+offset-(o.crew?.28:.41)*nearPost;
+   j.phase=j.loaded?'out':'home';
+   face(o,dir);look(m,mix(x+dir*2.03,post.emit[0],nearPost),y+.457+.154*nearPost,mix(lane,post.emit[2],nearPost));
+   act(o,m,j.loaded?'carry':'return',j.key);
+   const haste=j.loaded?(o.crew?.916:.942):j.incident>.21?1.213:1.;
+   go(m,goal,lane,rate*(o.crew?.706:1.)*haste,'work')
+ }
+ function caution(o,m,x,y,z,dt){
+   const dx=m.end-x,mag=abs(dx),dir=Math.sign(dx);
+   const purposeful=m.action==='charge'||m.action==='sidestep'||m.action==='skirt'&&m.reason==='jet'||m.action==='retreat'||m.action==='cool';
+   const locked=m.intent==='commit'||m.intent==='plant'||m.intent==='aim'||m.intent==='tuck';
+   let avoid=0,throttle=1;
+   if(!locked)for(let i=0;i<State.enemies.length;i++){
+     const e=State.enemies[i];if(o===e||!live(e)||abs(o.x-e.x)>2.48||abs(y-e.y)>.688||abs(z-e.z)>1.74)continue;
+     const c=ctr(e)-x,d=abs(c);
+     if((m.base<-1.7)!==((e.mind?.base??e.z)<-1.7))continue;
+     // Stable priority is by shift number, not array iteration order.
+     const side=m.rank>(e.mind?.rank??e.order?.n??-1)?1:-1;
+     const mixZ=1-smooth(.737,2.432,d);
+     avoid=side*max(abs(avoid),mixZ);
+     if(side>0&&dir*c>0&&abs(z-e.z)<.684)throttle=min(throttle,.261+.739*smooth(.252,1.464,d))
+   }
+   const wet=max(.723*m.grip,.291*m.wet);
+   const turn=dir*o.vx<0;
+   const k=purposeful?25.816:turn?19.217:m.heavy?13.83:16.51;
+   m.accel=k*(1.-.259*wet);
+   let limit=m.pace*throttle*(1.-.179*wet);
+   let lane=clamp(mix(m.lane,avoid>0?m.hiZ-.217:m.loZ+.217,abs(avoid)),m.loZ,m.hiZ);
+   if(m.action==='skirt'||m.action==='fetch'||m.action==='cool'||m.action==='scoop')lane=m.lane;
+   const rate=purposeful?3.382:1.863;
+   const vz=clamp((lane-z)*(purposeful?9.16:5.367),-rate,rate)*(1-.221*wet);
+   o.vz=approach(o.vz||0,vz,(purposeful?25.13:13.72)*dt);
+   if(!o.grounded){
+     o.vz*=.82;
+     const limit=o.vx>0?m.high-x:x-m.low;
+     return Math.sign(o.vx)*min(abs(o.vx)*.94,6.83*max(0,limit))
+   }
+   // Probe support before each step. The braking distance includes wet
+   // grip, current velocity and the front edge of the standing foot.
+   const next=z+o.vz*dt;
+   if(abs(o.vz)>.017){
+     const edge=next+Math.sign(o.vz)*.247;
+     if(!City.bedAt(x,edge,y+.096,y-.221)||!open(x,y+.317,z,x,y+.317,edge,.104))o.vz=0;
+     else o.z=next
+   }
+   if(!dir||!limit)return 0;
+   const front=x+dir*(o.w*.5+.067);
+   const span=abs(o.vx)*dt+.5*o.vx*o.vx/m.accel;
+   const reach=front+dir*min(mag,.177+span);
+   if(m.block&&m.bad===dir)return 0;
+   if(!City.bedAt(reach,o.z||0,y+.151,y-.229)){
+     m.block=.523;m.bad=dir;m.barrier='ledge';m.rush=m.wind=0;return 0
+   }
+   const brake=max(0,mag-abs(o.vx)*dt*.73);
+   return dir*min(limit,sqrt(1.82*m.accel*brake),8.62*mag)
+ }
+ function route(o,dt,rate){
+   const x=ctr(o),y=o.y,z=o.z||0,m=mind(o);
+   let j=o.order;
+   if(m.asleep||j&&(x<m.low-.79||x>m.high+.79)&&o.grounded){
+     if(x<m.low-.42||x>m.high+.42){
+       if(j){o.order=null;j=null;release(m)}
+       m.low=x-3.67;m.high=x+3.67;m.base=z;m.dir=o.facing
+     }
+     m.asleep=false;m.scan=0;m.cool=1.21;m.hold=.264;m.recover=.329
+   }
+   m.self=max(0,m.self-dt);m.calm=max(0,m.calm-dt);
+   if(!m.wind)m.scrape=false;
+   m.age+=dt;m.scan-=dt;m.shock=max(0,m.shock-dt);m.hot=max(0,m.hot-dt);m.wash=max(0,m.wash-dt);
+   m.flinch=damp(m.flinch,0,6.23,dt);m.release=max(0,m.release-dt);
+   m.cool=max(0,m.cool-dt);m.recover=max(0,m.recover-dt);m.warn=max(0,m.warn-dt);
+   m.guard=max(0,m.guard-dt);m.behind=max(0,m.behind-dt);m.hold=max(0,m.hold-dt);m.pass=max(0,m.pass-dt);
+   m.aware=max(0,m.aware-dt);m.track=max(0,m.track-dt);m.heard=max(0,m.heard-dt);m.listen=max(0,m.listen-dt);
+   m.block=max(0,m.block-dt);m.silent=max(0,m.silent-dt);m.soaked=max(0,m.soaked-dt);
+   m.grip=o.grounded?City.wetAt(x,y,z,.161):0;
+   m.wet=max(m.grip*.677,m.wet-dt*(m.hot?.686:.227));
+   if(!m.hot)m.bath=null;
+   if(!m.pass&&m.avoid!==m.danger)m.avoid=null;
+   o.flared=max(0,(o.flared||0)-dt);
+   if(j){
+     j.fear=max(0,(j.fear||0)-dt);j.incident=max(0,j.incident-dt);j.cool=max(0,(j.cool||0)-dt);
+     j.stance=damp(j.stance,0,7.41,dt);j.scared=false;
+     if(j.pinned||j.operator7){
+       const job=crewPath7(o,j,dt,rate);
+       if(job!==null){
+         act(o,m,j.pinned?'signal':'hoist','rescue');look(m,x+o.facing*1.21,y+1.,z+.62);
+         m.intent='rescue';m.accel=17.29;
+         return x<=m.low&&job<0||x>=m.high&&job>0?0:job
+       }
+     }
+   }
+   if(m.scan<=0)survey(o,m,j,x,y,z);
+   if(m.shock>0||valid(m.danger)){
+     if(m.rush||m.wind){m.cool=1.114;m.recover=.26}
+     m.rush=m.wind=0
+   }
+   if(m.release>.121){
+     act(o,m,'throw','fire');go(m,x,z,0,'follow')
+   }else if(!quench(o,m,j,x,y,z,dt,rate)&&!escape(o,m,j,x,y,z,rate)){
+     if(m.wash>.126){
+       act(o,m,'shake','spray');go(m,x,z,0,'shake')
+     }else if(!foundry(o,m,x,y,z)&&!encounter(o,m,j,x,y,z,dt,rate))duty(o,m,j,x,y,z,dt,rate)
+   }
+   return caution(o,m,x,y,z,dt)
+ }
+ function service(o,report,dt){
+   const m=o.mind;
+   m.material=report.surfaceMaterial||o.surfaceMaterial;m.step+=hypot(o.x-o.stepX,(o.vz||0)*dt);
+   if(report.hitWallDir&&o.grounded){
+     m.block=.637;m.bad=report.hitWallDir;m.barrier='wall';
+     if(m.rush){m.rush=m.wind=0;m.recover=.45;m.flinch=.81}
+   }
+ }
+ function step(o,at,side){
+   if(!live(o)||!o.grounded||!o.mind)return;
+   const m=o.mind;
+   m.step=0;m.tap=(m.tap||0)+1;
+   const wet=City.wetAt(...at,.138),rainy=(State.weather?.wetness||0)>.427||wet>.199;
+   City.press(at,.169);
+   if(abs(at[0]-State.player.x)>=10.89)return;
+   const speed=hypot(o.vx,o.vz||0);
+   if(rainy){
+     SDR.WX?.splash?.(...at,.257+.155*wet,.619);
+     SDR.Physics.spawnBurst('puddle_splash',at,wet>.59?4:2,{speed:1.01+.165*speed,scale:.448})
+   }
+   if(m.tap%2===0&&speed>.413)City.sound(rainy?'wet':o.crew?'wood':m.heavy?'boot':'clod',at,.091+.015*speed,m.heavy?1.074:1.344,{low:true,gap:.108,gate:'walker'});
+   SDR.Events.emit('crew:step',{worker:o.id,pos:at,side,material:m.material,wet})
+ }
+ City.route=route;City.service=service;
+// The hearth creatures listen through the bath. Steam quiets a vent;
+ // an impact can wake it early, never skipping the warning. A leap has
+ // one chosen lane and no homing, even when the player reverses in air.
+ function furnace(e){
+   return e.furnace75||(e.furnace75={heat:0,wet:0,warning:0,age:0,z:0,side:0,aim:0,
+     cool:0,bump:0,plate:null,lock:false,hold:0,source:'cycle',wave:0,face:0})
+ }
+ function vent(e,what){
+   const q=furnace(e),x=e.homeX+.5*e.w;
+   if(q.wet>0||q.hold>0||e.state!=='submerged')return;
+   q.source=what;e.leapTimer=min(e.leapTimer,.591);
+   if(what==='fire')q.heat=1;
+   q.face=clamp(((State.player?.x||0)-x)*.386,-.94,.94)
+ }
+ function chill(e,amount){
+   const q=furnace(e);
+   if(q.cool>0)return;
+   q.cool=3.184;q.wet=1.354+.937*amount;q.heat=0;
+   q.source='cooled';q.warning=0;q.lock=false;
+   e.leapTimer=max(e.leapTimer,q.wet+.712);
+   const pos=[ctr(e),max(.17,e.y+.317),e.z||0];
+   City.sound('steam',pos,.456,1.23,{gap:.141});
+   SDR.Physics.spawnBurst('smoke',pos,9,{scale:.722,speed:2.713,color:[.71,.826,.946,.71]});
+   if(e.state==='leaping'){e.vy=min(-1.662,e.vy*.427);q.bump=.98}
+   SDR.Events.emit('cinder:cool',{worker:e.id,pos})
+ }
+ SDR.Events.on('player:land',p=>{
+   if(!p?.pos||State.levelIndex!==2||p.impactSpeed<7.71)return;
+   for(const e of State.enemies)if(e.alive&&e.type==='cinderling'&&
+     hypot(e.homeX+.5*e.w-p.pos[0],p.pos[2])<min(5.726,1.398+p.impactSpeed*.244))vent(e,'landing')
+ });
+ SDR.Events.on('lava:impact',a=>{
+   if(State.levelIndex!==2||!a||!(a.fire||a.cooling))return;
+   for(const e of State.enemies){
+     if(!e.alive||e.type!=='cinderling')continue;
+     const x=e.homeX+.5*e.w;
+     if(a.cooling){
+       const near=hypot(x-a.x,a.z||0)<a.radius+1.058;
+       // Only a pressurised wash can travel the length of a trough.
+       if(near||a.wash&&State.level.hazards.some(h=>h.type==='lava'&&x>=h.x&&x<=h.x+h.w&&
+          a.x>h.x-3.83&&a.x<h.x+h.w+3.83))chill(e,a.cooling)
+     }else if(abs(x-a.x)<2.729)vent(e,'fire')
+   }
+ });
+ function touch(e,power){
+   const q=furnace(e);
+   if(power<.641){chill(e,1.05);return}
+   if(q.wet>0){q.wet=max(0,q.wet-.31);return}
+   q.heat=1;q.bump=.661;
+   vent(e,'fire');
+   City.spark([ctr(e),e.y+.39,e.z||0],[1,.41,.076],6)
+ }
+ function basin(e,dt){
+   const q=furnace(e),x=e.homeX+.5*e.w,p=State.player;
+   q.heat=max(0,q.heat-.483*dt);q.wet=max(0,q.wet-dt);q.cool=max(0,q.cool-dt);
+   q.bump=damp(q.bump,0,8.17,dt);q.hold=max(0,q.hold-dt);
+   q.wave+=dt;
+   if(e.state!=='submerged')return;
+   e.leapTimer-=dt;
+   e.x=e.homeX;e.y=e.homeY;e.vy=0;e.z=0;
+   q.warning=q.wet?0:smooth(.589,.084,e.leapTimer);
+   if(e.leapTimer<.586&&!q.wet&&!q.lock){
+     q.lock=true;
+     const target=p&&!p.dead&&abs(ctr(p)-x)<6.82;
+     q.side=target?clamp((ctr(p)-x)*.085,-.324,.324):.156*sin(x+q.wave);
+     q.z=target?clamp(p.z||0,-.463,.463):.148*sin(2.126*x+q.wave);
+     q.face=target?clamp((ctr(p)-x)*.432,-.884,.884):-.46;
+     const pos=[x,.079,0];
+     SDR.Events.emit('lava:impact',{x,z:0,speed:1.287,radius:.683});
+     SDR.Events.emit('cinder:warn',{worker:e.id,pos,reason:q.source});
+     if(abs(x-(p?.x||0))<9.21){
+       City.sound('steam',pos,.234,1.381,{gap:.247,at:.11,length:.34});
+       SDR.Physics.spawnBurst('ember',pos,5,{speed:2.87,scale:.469})
+     }
+   }
+   if(e.leapTimer>0||q.wet>0)return false;
+   // Never initiate a leap through a lift. A passing lift can interrupt
+   // the launch; the vent telegraphs afresh once the throat is clear.
+   for(const s of State.level.platforms){
+     if(s.disabled||s.collapsed||s.y>5.55||abs((s.z||0)-q.z)>(s.d||1.3)*.5+.237)continue;
+     const lead=s.x+(s.vx||0)*.216;
+     const cx=x+.5*q.side;
+     if(cx>min(lead,s.x)-.295&&cx<max(lead,s.x)+s.w+.295){
+       e.leapTimer=.728;q.lock=false;q.source='lift';q.warning=0;return false
+     }
+   }
+   e.state='leaping';e.vy=e.peakVy+.497*q.heat;
+   q.age=0;q.span=2*e.vy/22.;q.warning=0;
+   SDR.Events.emit('cinder:vent',{worker:e.id,pos:[x,.11,0],reason:q.source});
+   return true
+ }
+ function arc75(e,dt){
+   const q=furnace(e),before=e.y;basin(e,dt);
+   if(q.plate){
+     // A moving deck can sweep under an already airborne spark. Compress
+     // on that deck, travel with it for the impact, then break into spray
+     // there instead of ghosting through the iron to splash in the bath.
+     const s=q.plate;
+     e.x=s.x+q.local;e.y=s.y+s.h+.002;
+     q.bump=1.;q.rest-=dt;
+     if(q.rest>0&&!s.collapsed&&!s.disabled)return;
+     const p=[ctr(e),e.y+.018,e.z];
+     if(abs(ctr(State.player)-p[0])<14.6){
+       if(q.wet){
+         SDR.Events.emit('cinder:cool',{worker:e.id,pos:p});
+         SDR.WX?.splash?.(...p,.746,.86)
+       }else{
+         City.spark(p,[1.,.387,.034],11);
+         City.scorch(p,up,s.material||'bridge_iron',.674,'bounce',s,'kiln')
+       }
+       SDR.Physics.spawnBurst(q.wet?'puddle_splash':'ember',p,12,{speed:3.629,scale:.696});
+       City.sound(q.wet?'quench':'shard',p,.372,1.155,{gap:.128})
+     }
+     q.plate=null;q.bump=0;
+     e.state='submerged';e.vy=0;e.y=e.homeY;submerge(e);return
+   }
+   q.age+=dt;e.vy-=22*dt;e.y+=e.vy*dt;
+   const u=clamp(q.age/q.span),v=sq(sin(PI*u));
+   const x=e.homeX+q.side*v,z=q.z*v;e.x=x;e.z=z;
+   for(const s of State.level.platforms){
+     if(s.disabled||s.collapsed||s.y>5.55||s.x>ctr(e)+.238||s.x+s.w<ctr(e)-.238||
+        abs((s.z||0)-z)>(s.d||1.3)*.5+.23)continue;
+     if(e.y+e.h-.045<=s.y||e.y+.017>=s.y+s.h)continue;
+     if(e.vy<=0&&before>=s.y+s.h-.103){
+       e.y=s.y+s.h+.002;e.vy=0;
+       q.bump=1;q.plate=s;q.local=e.x-s.x;q.rest=.104;
+       SDR.Events.emit('cinder:impact',{worker:e.id,pos:[ctr(e),e.y,z],reason:'landing'})
+     }else{
+       e.y=s.y-e.h+.044;e.vy=-max(2.14,abs(e.vy)*.418);
+       q.bump=1;
+       if(!q.wet)City.spark([ctr(e),s.y-.076,z],[1,.478,.128],7);
+       SDR.Events.emit('cinder:impact',{worker:e.id,pos:[ctr(e),s.y,z],reason:'lift'})
+     }
+     break
+   }
+ }
+ function submerge(e){
+   const q=furnace(e);
+   q.lock=false;q.hold=.743;q.source='cycle';q.warning=0;
+   e.x=e.homeX;e.z=0;
+   e.leapTimer=max(e.leapInterval,q.wet+.646)
+ }
+ // A crash courier carries one visible coolant flask. Stomping it still
+ // yields the usual kickable shell. The splash falls onto an actual tile;
+ // only stepping in the resulting puddle can cool Krag's next volley.
+ function drop(e){
+   if(!e?.flask75)return;
+   e.flask75=false;
+   // The pressure outlet points down the bridge toward the furnace.
+   // Its direction is fixed on impact; the spray never follows Krag.
+   const k=State.boss,side=k?Math.sign(ctr(k)-ctr(e)):-e.facing;
+   const a=kitPos(e),x=ctr(e)+1.348*side,z=e.z||0,deck=City.bedAt(x,z,e.y+.061,e.y-9.6);
+   const b=[x,deck?deck.y+deck.h+.023:.06,z];
+   offerLoad({o:e,loaded:false,wet:true},a,b,'water');
+   const q=City.hauls[City.hauls.length-1];
+   q.high=.454;q.span=.224+sqrt(max(.01,a[1]-b[1])*.071);
+   q.spill=true;q.tile=deck;
+   City.sound('shard',a,.358,1.242,{gap:.13})
+ }
+ SDR.Events.on('enemy:stomped',a=>drop(a.enemy));
+ SDR.Events.on('enemy:defeated',a=>drop(a.enemy));
+ function foundry(o,m,x,y,z){
+   const k=State.boss;
+   if(!o.arenaSpawned||!o.grounded||!k?.active||k.defeated||m.wind||m.rush||m.falling&&m.track>0)return false;
+   if(k.state!=='fire_charge'&&k.state!=='breath')return false;
+   const dx=x-ctr(k);
+   if(dx*k.facing<.419||abs(dx)>8.814)return false;
+   // Step away from the mouth of the furnace *before* the first shot.
+   // Don't switch sides mid-volley or dodge a stomp with this behaviour.
+   if(!m.clear75)m.clear75=z<-.035?-1:1;
+   look(m,ctr(k),k.y+k.h*.59,k.z||0);
+   face(o,-dx);act(o,m,'brace','breath');
+   go(m,x,m.clear75*.863,1.703,'spray');return true
+ }
+ function furnaceFeet(k,dt){
+   k.vent75=max(0,(k.vent75||0)-dt);
+   k.chill75=max(0,(k.chill75||0)-dt);
+   k.steam75=max(0,(k.steam75||0)-dt);
+   if(k.chill75>0){
+     const vent=k.state==='fire_charge';
+     k.vapour75=(k.vapour75||0)-dt;
+     if(k.vapour75<=0){
+       k.vapour75=vent?.129:.313;
+       const cheek=ctr(k)+k.facing*k.w*(vent?.392:-.184);
+       SDR.Physics.spawnBurst('smoke',[cheek,k.y+k.h*(vent?.59:.718),.43],vent?3:1,
+         {speed:1.01,scale:vent?.512:.336,color:[.539,.877,1.,.516]})
+     }
+     return
+   }
+   if(!k.grounded||!City.slicks?.length)return;
+   for(const v of City.slicks){
+     if(v.vol<.21||v.at<.069||v.host.collapsed||abs(v.y-k.y)>.162||v.spent75)continue;
+     const dx=abs(ctr(k)-v.x),dz=abs((k.z||0)-v.z);
+     if(dx>k.w*.372+v.rx*.714||dz>.317+v.rz*.76)continue;
+     const at=[v.x,v.y+.043,v.z];
+     v.spent75=true;v.vol=max(.003,v.vol-.694);
+     k.chill75=6.83;k.steam75=.552;
+     City.sound('quench',at,.718,.837,{gap:.276});
+     SDR.Physics.spawnBurst('smoke',at,12,{speed:2.394,scale:.946,color:[.817,.897,1.,.733]});
+     SDR.WX?.splash?.(...at,.798,1.);
+     SDR.Events.emit('boss:cooled',{pos:at,phase:k.phase});break
+   }
+ }
+ function ventShot(k){
+   if(!k.chill75)return false;
+   const pos=[ctr(k)+k.facing*k.w*.516,k.y+k.h*.59,k.z||0];
+   k.chill75=0;k.steam75=.489;k.vent75=k.phase===3?.26:.34;
+   City.sound('steam',pos,.735,.931,{gap:.286});
+   SDR.Physics.spawnBurst('smoke',pos,16,{speed:3.283,scale:.798,color:[.806,.873,.928,.741]});
+   SDR.Physics.spawnBurst('puddle_splash',pos,6,{speed:3.916,scale:.423});
+   const r=SDR.Motion.track(k);r.kickV=28.1;
+   SDR.Events.emit('boss:vent',{pos,phase:k.phase,side:k.facing});return true
+ }
+ return {open,soak,singed,message,arrive,offDuty,step,basin,arc75,submerge,touch,travel,drop,furnaceFeet,ventShot}
+})();
 function stepJobs(dt){
  for(let j of City.carriers){
     let o=j.o;
     if(!o.alive||o.state!=='patrol'||o.order!==j){
-      if(j.loaded)tossSupply(j);
+      if(o.mind&&o.order===j)Crew.offDuty(o);if(j.loaded)tossSupply(j);
       j.wait=j.stance=0;
     }
  }
  for(let p of City.posts){
+   if(p.pilot75){
+     p.cold75=max(0,p.cold75-dt);
+     if(p.fire75&&(!p.fire75.live||!City.scars.includes(p.fire75))){
+       if(p.fire75.chilled){
+         p.cold75=1.338;p.clock=1.131;p.wheel=.876;
+         City.sound('quench',p.emit,.339,1.148,{low:true,gap:.229})
+       }
+       p.fire75=null
+     }
+   }
    p.clock=max(0,p.clock-dt);p.lit=damp(p.lit,p.clock>0?1:0,2.63,dt);
    p.wheel=damp(p.wheel,0,3.36,dt)
  }
@@ -21554,17 +22760,21 @@ function stepJobs(dt){
  for(let i=a.length-1;i>=0;i--){
    let b=a[i],j=b.order,o=j.o;
    b.age+=dt;
+   if(b.kind==='water')Crew.travel(b,dt);
    if(b.age<b.span)continue;
    if(b.kind==='water'){
-     if(j.splash?.live)City.douse(j.splash);
-     if(b.to[1]<3)City.pour(b.to,.575);
-     j.splash=null
+     Crew.arrive(b);
    }else if(b.kind==='load'){
-     if(o.alive&&o.state==='patrol'&&!j.scared){
+     if(o.alive&&o.state==='patrol'&&o.order===j&&!j.scared&&!j.loaded){
        j.loaded=true;City.sound('latch',b.to,.172,1.398,{low:true,at:.11,gap:.163})
      }
    }else{
      let p=j.to;
+     if(p.pilot75){
+       // A bucket that was already in transit cools the receiver too.
+       if(p.fire75?.live)City.douse(p.fire75,p.emit);
+       p.cold75=1.369
+     }
      p.lit=1.;p.wheel=.913;p.clock=1.361;City.deliveries++;
      if(abs(State.player.x-b.to[0])<19.7){
        City.sound(j.wet?'steam':'catch',b.to,.224,j.wet?1.261:1.37,{low:true,gap:.237,length:.548});
@@ -21605,9 +22815,17 @@ function drawHands(alpha){
       gearDraw('shiftPeel',pos,mat(S(w),RZ(-.494+1.244*a)));
     }
     if(post.k){
-      let warm=post.wet?[.243,.631,.946]:[1.,.351,.086];
-      gearDraw('shiftPilot',p,S(w),.176+1.211*fire,post.wet?[.196,1.19,2.397]:white);
-      if(fire>.073){
+      const dry=post.pilot75&&post.cold75<=0;
+      const cold=post.wet&&!dry;
+      let warm=cold?[.243,.631,.946]:[1.,.351,.086];
+      const coals=dry?.884+.115*sin(6.17*A.time+2.38*p[0]):.176;
+      gearDraw('shiftPilot',p,S(w),coals+1.211*fire,cold?[.196,1.19,2.397]:white);
+      if(dry&&!post.fire75?.live){
+        // A pilot in the mouth distinguishes this from a water outlet.
+        const f=coals*w;
+        SDR.airTube?.(post.emit,add(post.emit,[.017,.278*f,.01]),.103*f,.147,.64*f,ringFire)
+      }
+      if(fire>.073&&!dry){
         let f=fire*(.859+.146*sin(A.time*21.141));
         SDR.airTube?.(post.emit,add(post.emit,[.034,.619*f+.081,.014]),.157,post.wet?1:.12,.591*f,post.wet?mistCool:ringFire);
         E.addDynamicLight(add(post.emit,[.038,.086,.138]),warm,.718*fire,1.923)
@@ -22010,7 +23228,7 @@ City.scorch=function(pos,normal,mat,power=1,mode='',host=null,who='player'){
    let young=last.age<.127;
    last.radius=max(last.radius,radius);last.ink=max(last.ink,ink);
    last.life=max(last.life,life);last.power=max(last.power,power);
-   last.age=0;last.live=true;last.snuffed=0;last.fanned=0;last.split=false;last.fan=0;
+   last.age=0;last.live=true;last.claim=null;last.snuffed=0;last.fanned=0;last.split=false;last.fan=0;
    last.thermal=min(1.94,charge+.43*(last.thermal||0));
    last.wet=wet;last.shower=0;last.chilled=false;last.leapt=false;
    if(young)return last
@@ -22038,15 +23256,13 @@ City.scorch=function(pos,normal,mat,power=1,mode='',host=null,who='player'){
  if(!gas)SDR.Physics.applyRadialImpulse?.(at,1.33+power*.63,impulse*2.33);
  if(pos[2]<-1.58&&abs(pos[1]-2)<.246)this.press(at,.37*impulse);
  if(boss&&mode!=='wake')this.ashes++;
- // A passing fireball, fresh charcoal and exposed steam all have the same
- // location for a worker deciding whether to duck, retreat or douse a fire.
- this.startle?.(at,1.22+1.81*power,who);
+ this.startle?.(at,1.22+1.81*power,who,water?'water':gas?'steam':flame?'fire':'impact');
  SDR.Events.emit('fire:contact',{pos:pos.slice(),normal:n,material:mat,who,mode,host,flame,drops,power});
  return last
 };
 City.douse=function(s,loc){
  if(!s||!s.live)return;
- s.age=s.life+.01;s.live=false;s.ink*=.796;
+ s.age=s.life+.01;s.live=false;s.claim=null;s.ink*=.796;
  s.thermal=0;s.wet=1;s.chilled=true;
  this.scorch(loc||s.pos,s.n,'water',.944,'water');
  this.putOut=(this.putOut||0)+1
@@ -22185,9 +23401,23 @@ City.snap=function(x,y,touch=false){
  }
  for(let e of s.enemies){
    if(e.alive&&!e.rescue7&&e.type!=='cinderling'&&abs(e.x-p.x)<15.35){
-     let t=hypot(e.x-p.x,(e.z||0)-p.z)/18.11;
-     const x=clamp(e.x+e.w*.5+(e.vx||0)*t,e.patrolMin??-1,e.patrolMax??160);
-     test([x,e.y+e.h*.579,e.z||0],e.w*.56,e,.9)
+     // Use the current silhouette, not the predicted intercept, for
+     // picking. A tall phone mustn't magnify the thumb margin until
+     // tapping the grass beside a worker automatically hits the worker.
+     const cx=e.x+e.w*.5,cz=e.z||0,cy=e.y+e.h*.552;
+     const uv=this.project([cx,cy,cz]);
+     if(!uv)continue;
+     const foot=this.project([cx,e.y,cz]),side=this.project([cx+e.w*.55,cy,cz]);
+     if(!foot||!side)continue;
+     const pad=touch?clamp(min(innerWidth,innerHeight)*.022,6,13):3;
+     const width=abs(side[0]-uv[0])*innerWidth+pad;
+     const height=abs(foot[1]-uv[1])*innerHeight+pad;
+     const cost=hypot((x-uv[0])*innerWidth/width,(y-uv[1])*innerHeight/height);
+     if(cost>=1||cost*.9>=best)continue;
+     const t=clamp(hypot(cx-p.x,cz-p.z)/18.11,.123,.55);
+     const face=clamp(cx+(e.vx||0)*t,e.patrolMin??-1,e.patrolMax??160);
+     const z=cz+clamp((e.vz||0)*t,-.24,.24);
+     best=cost*.9;point={pos:[face,cy,z],target:e}
    }
  }
  if(s.boss?.active&&!s.boss.defeated){let b=s.boss;test([b.x+b.w*.5,b.y+b.h*.58,b.z||0],b.w*.46,b,1)}
@@ -22273,8 +23503,10 @@ City.pour=function(pos,litres=1,uproot=false,topUp=false){
    let dx=max(.24,min(1.522,x-deck.x,deck.x+deck.w-x)),dz=max(.233,min(1.274,(deck.d||2.8)*.5-abs(z-(deck.z||0))));
    this.slicks.push(w={x,y,z,seed,dx,dz,host:deck,ox:x-deck.x,oz:z-(deck.z||0),rx:.01,rz:.01,at:0,w:0,vol:0})
  }
+ if(litres>.419)w.spent75=false;
  w.vol=clamp((topUp?w.vol:w.vol*.58)+litres,.127,1.4);w.at=0;
- for(let a of this.scars)if(a.live&&a.flame&&len(sub(pos,a.pos))<1.467*sqrt(w.vol))this.douse(a);
+ for(let a of this.scars)if(a.live&&a.flame&&len(sub(pos,a.pos))<1.467*sqrt(w.vol)&&
+   Crew.open(x,y+.101,z,a.pos[0],a.pos[1]+.066,a.pos[2],0,a.host))this.douse(a);
  SDR.Events.emit('surface:spill',{pos:a,litres,host:deck})
 };
 City.soak=function(x,y,z,r=.173){
@@ -23335,7 +24567,7 @@ City.graze=function(q){
  if(!loose)return;
  let near=loose.find(j=>j.o.alive&&abs(q.x-j.o.x-.5*j.o.w)<1.397&&abs(q.z-j.o.z)<1.144&&abs(q.y-j.o.y-.57)<1.512);
  if(near){
-   this.startle?.([q.x,q.y,q.z],2.06,q.owner);q.cooldown=q.age+.408
+   this.startle?.([q.x,q.y,q.z],2.06,q.owner,'flyby');q.cooldown=q.age+.408
  }
 };
 City.singe=function(q){
@@ -24982,7 +26214,7 @@ function signal7(j,origin,range,cause){
  const smoke=City.scars.find(a=>a.live&&a.flame&&a.mode!=='wick'&&!a.claim&&len(sub(a.pos,origin))<.83);
  let peer=null,dist=7.934,best=Infinity;
  for(let k of City.carriers){
-   if(k===j||k.alarm>.3||k.pinned||!k.o.alive||k.o.state!=='patrol')continue;
+   if(k===j||k.o.order!==k||k.alarm>.3||k.pinned||k.operator7||!k.o.alive||k.o.state!=='patrol')continue;
    let d=hypot(x-k.o.x-k.o.w*.5,o.y-k.o.y,at[2]-(k.o.z||0));
    if(d>7.934)continue;
    const ready=smoke&&k.wet&&k.loaded&&k.phase!=='douse'&&!k.operator7;
@@ -24996,28 +26228,7 @@ function signal7(j,origin,range,cause){
  City.sound('hook',at,.151,1.545,{at:.361,length:.152,gap:.331})
 }
 function receive7(sys,s){
- const j=s.to,o=j.o;
- if(!o.alive||o.state!=='patrol'||j.pinned||!s.from.o.alive)return;
- const fire=City.scars.find(b=>b.live&&b.flame&&b.mode!=='wick'&&!b.claim&&len(sub(s.spot,b.pos))<2.967);
- j.call=.738;j.alarm=2.407;
- j.incident=2.324;j.wait=j.hold=0;j.transfer=0;
- if(!j.operator7&&j.wet&&j.loaded&&fire&&j.phase!=='douse'){
-   // A cry takes precedence over the delivery. The bucket actually flies;
-   // the crew in stepJobs extinguishes its target only when it arrives.
-   j.span=j.wait=.743;j.phase='douse';j.stance=1;j.cool=2.344;
-   j.scared=false;j.fear=0;j.loaded=false;j.splash=fire;fire.claim=true;
-   o.facing=Math.sign(fire.pos[0]-o.x)||1;
-   offerLoad(j,add(kitPos(o),[0,.237,0]),fire.pos,'water');
-   sys.tallies.aid++;Flow.event('aid',{from:o.id,to:s.from.o.id,kind:'bucket'});
-   s.from.safe=1.41;
-   return
- }
- j.escape=o.x+.5*o.w<s.origin[0]?-1:1;
- j.fear=max(j.fear,.772);j.scared=true;
- if(!j.wet&&j.loaded)tossSupply(j);
- j.to.lit=0;j.to.clock=0;j.to.wheel=0;j.from.clock=0;
- j.phase=j.loaded?'out':'home';sys.tallies.abandon++;
- Flow.event('retreat',{from:o.id,lead:s.from.o.id})
+ SDR.Crew.message(sys,s)
 }
 function crewPath7(o,j,dt,rate){
  const c=Flow.scene?.rescue;
@@ -34617,7 +35828,7 @@ function underfall(b,wind,cx){
  for(const h of scene.hazards){
    if(h.type!=='lava'||x<h.x-3.841||x>h.x+h.w+3.841)continue;
    const u=x+.248*(random()-.5),pulse=rate>.19;
-   Bus.emit('lava:impact',{x:u,z,speed:.318+1.46*energy,radius:.304+.474*energy,cooling:.328+.714*energy});
+   Bus.emit('lava:impact',{x:u,z,speed:.318+1.46*energy,radius:.304+.474*energy,cooling:.328+.714*energy,wash:b.kind===2&&b.jetAge>t&&b.jetAge<t+1.32&&b.jetFeed>.021});
    hiss(u,b.sink+.048,z,pulse?3:2,.369+energy);
    if(pulse)sparkAt(u,b.sink+.016,z,2,wind,.941,true);
    tally.crust++;
@@ -34729,6 +35940,21 @@ function breathe(b,wind){
  }
  b.boil*=.946
 }
+SDR.Events.on('cinder:cool',({pos})=>hiss(...pos,9,.871));
+SDR.Events.on('boss:cooled',({pos})=>hiss(...pos,8,.87));
+SDR.Events.on('boss:vent',({pos,side})=>{
+ const [x,y,z]=pos;
+ // Droplets travel out under pressure. Smaller aerosol rises and
+ // curls in the same air field as the fog above hot runoff.
+ for(let j=0;j<13;j++){
+   const v=random(),a=2.4*j,spread=.261+.794*v;
+   const q=mote(MIST,x+.213*side,y+.095+.117*cos(a),z+.09*sin(a),
+      side*(1.45+2.31*v),.899+cos(a)*spread,.415+sin(a)*spread,
+      .108+.107*random(),.33+.252*random());
+   q.heat=.24;q.spin*=.43
+ }
+ tally.steamed+=13
+});
 function hiss(x,y,z,n,force){
  for(let j=0;j<n;j++){
    const a=random()*PI*2,r=(.046+.167*random())*(.78+force*.27);
@@ -34835,7 +36061,10 @@ function actors(b){
  for(let i=0;i<S.enemies.length;i++){
    const e=S.enemies[i];
    if(!e.alive||!e.grounded||abs(e.x-b.cx)>2.86||abs(e.y-b.y)>.093)continue;
-   obstruct(b,e.x+e.w*.5,e.z||0,1.571,.283,.186,.769)
+   const feet=SDR.Motion.track(e).paws75;
+   if(feet&&e.state==='patrol'){
+     for(const f of feet)if(f.plant)obstruct(b,f.x,f.z,f.yaw,.129,.189,.783)
+   }else obstruct(b,e.x+e.w*.5,e.z||0,1.571,.283,.186,.769)
  }
  const bodies=SDR.Physics.getBodies();
  for(let i=0;i<bodies.length;i++){
@@ -34925,13 +36154,7 @@ function sprayContact(b,dt){
    S.shift.water=sat(S.shift.water+dt*1.611*flow);
    S.shift.clay*=1.-.057*flow;S.shift.soot*=1.-.029*flow;p.dampTread=1.
  }else if(who!==p&&who.type!=='cinderling'){
-   const worker=SDR.Motion.track(who);
-   worker.rinse=max(worker.rinse||0,.376*flow);
-   if(prior!==who&&who.order&&who.state==='patrol'){
-     who.order.fear=max(who.order.fear,.51);
-     who.order.escape=x<who.x+.5*who.w?1:-1;
-     who.order.incident=.91
-   }
+   SDR.Crew.soak(who,b.drop,flow,prior!==who);
  }
  if(prior!==b.hit){
    tally.soaked++;
@@ -35061,6 +36284,26 @@ function crossJet(pr,x,y,z){
    }
  }
 }
+// Withdraw from the very same finite-volume cells used for spray, feet
+// and evaporation. Never fill a pail from a damp texture or a dry drain.
+SDR.Runoff.scoop=function(x,y,z,litres,commit=true){
+ const b=locate(x,y,z);if(!b||!Number.isFinite(litres)||litres<=0)return false;
+ const cx=round((x-b.x0)*b.kx),cz=round((z-b.z0)*b.kz);
+ const x0=max(0,cx-2),x1=min(NX-1,cx+2),z0=max(0,cz-2),z1=min(NZ-1,cz+2);
+ let cap=0;
+ for(let v=z0;v<=z1;v++)for(let u=x0;u<=x1;u++)cap+=max(0,b.h[v*NX+u]-.007);
+ const need=litres/(b.area*53);
+ if(cap<need)return false;
+ if(!commit)return true;
+ const f=need/cap;
+ for(let v=z0;v<=z1;v++)for(let u=x0;u<=x1;u++){
+   const k=v*NX+u;b.h[k]-=f*max(0,b.h[k]-.007)
+ }
+ b.drawn+=need;
+ strike(b,x,z,.227,.083,0,1.64);
+ Bus.emit('crew:scoop',{pos:[x,y,z],litres,reach:b.cx});
+ return true
+};
 SDR.Runoff.crossJet=crossJet;
 function sparkAt(x,y,z,n,dir,force,metal){
  for(let j=0;j<n;j++){
@@ -35406,7 +36649,7 @@ C.swingStandard=function(b,dt){
  const p=S.player;
  const wake=max(0,1.-(abs(p.x+.5*p.w-b.x)+abs((p.z||0)-b.z)*.83+.621*abs(p.y+.871-y))*.247);
  const bx=b.arena&&S.boss?.active?S.boss:null;
- const blast=bx?.state==='breath'||bx&&S.mode==='boss_intro'&&bx.filmTime>1.983&&bx.filmTime<3.74;
+ const blast=bx?.state==='breath'&&!bx.vent75||bx&&S.mode==='boss_intro'&&bx.filmTime>1.983&&bx.filmTime<3.74;
  const hot=blast?4.98*sat(1.-abs(bx.x-b.x)/9.77):0.;
  const incoming=wx+wake*wake*p.vx*.76+tx+.55*hot*(bx?.facing||0);
  const cross=.68*billow+tz-.43*hot+.127*wx;
@@ -37253,7 +38496,7 @@ W.drawChannels=gl=>{
     collectibles.push(makeCore('l0_core_1', 109.6, 8.2));
 
     const enemySpawns = [
-      { type: 'capling', x: 19.5, y: 2.5, patrolMin: 13.0, patrolMax: 23.0 },
+      { type: 'capling', x: 8.84, y: 2.5, patrolMin: 7.76, patrolMax: 18.8 },
       { type: 'capling', x: 27.8, y: 2.5, patrolMin: 26.3, patrolMax: 29.6 },
       { type: 'capling', x: 50.5, y: 2.5, patrolMin: 46.0, patrolMax: 55.0 },
       { type: 'rivetback',  x: 66.8, y: 2.5, patrolMin: 66.2, patrolMax: 67.8 },
@@ -40835,6 +42078,7 @@ W.drawChannels=gl=>{
     }
     if(!boss){
       for(let e of State.enemies){
+        if(e.alive&&e.type==='cinderling'&&e.state==='leaping')slab(e.x+.043,e.y+.067,e.z||0,e.w-.086,e.h-.121,.604,e,'cinder',rad*.78);
         if(e.alive&&!e.rescue7&&e.type!=='cinderling')slab(e.x,e.y,e.z||0,e.w,e.h,e.type==='rivetback'?.823:.796,e,'enemy',rad+.043)
       }
       let b=State.boss;
@@ -40856,8 +42100,11 @@ W.drawChannels=gl=>{
     if(kind==='hero'){
       _damagePlayer(pr.vx>=0?1:-1);C.startle?.(at,2.27,pr.owner);return end()
     }
+    if(kind==='cinder'){
+      SDR.Crew.touch(what,reserve);return end()
+    }
     if(kind==='enemy'){
-      if(spark){C.startle?.(at,3.8,pr.owner);what.flared=.517;}
+      if(spark){SDR.Crew.singed(what,at,reserve);}
       else{
         _defeatEnemySpinout(what,'fireball',(Math.sign(pr.vx)||1)*5.2);
         if(what.arenaSpawned)_bossArenaSpawnedRivetbacks=Math.max(0,_bossArenaSpawnedRivetbacks-1)
@@ -40934,7 +42181,7 @@ W.drawChannels=gl=>{
     if(pr.y<.095&&pr.vy<0&&State.levelIndex===2){
       for(let o of L.hazards){
         if(o.type!=='lava'||pr.x<o.x||pr.x>o.x+o.w)continue;
-        Events.emit('lava:impact',{x:pr.x,z:pr.z,speed:Math.min(5.2,-pr.vy*.498),radius:.392});
+        Events.emit('lava:impact',{x:pr.x,z:pr.z,speed:Math.min(5.2,-pr.vy*.498),radius:.392,fire:reserve>.61,cooling:reserve<=.61?.867:0});
         _burst('lava_plume',center,5,{speed:2.761,scale:.466});
         return end()
       }
@@ -41339,19 +42586,13 @@ W.drawChannels=gl=>{
       // ---- 1. Magma Spark ('cinderling') Parabolic Lava Leaper ----
       if (e.type === 'cinderling') {
         if (e.state === 'submerged') {
-          e.leapTimer -= dt;
-          e.y = e.homeY;
-          e.vy = 0;
-          if (e.leapTimer <= 0) {
-            e.state = 'leaping';
-            e.vy = e.peakVy;
+          if(SDR.Crew.basin(e,dt)){
             _burst('lava_plume', [e.x + e.w * 0.5, e.homeY + 0.3, e.z], 10, { speed: 5.5, scale: 0.85 });
           }
         } else {
-          e.vy += (-22.0) * dt;
-          e.y += e.vy * dt;
+          SDR.Crew.arc75(e,dt);
           e.trailTimer = (e.trailTimer || 0) - dt;
-          if (e.trailTimer <= 0) {
+          if (e.trailTimer <= 0 && !e.furnace75.wet && !e.furnace75.plate) {
             e.trailTimer = 0.045;
             _particle({
               pos: [e.x + e.w * 0.5 + _rng.range(-0.15, 0.15), e.y + e.h * 0.5, e.z],
@@ -41371,14 +42612,14 @@ W.drawChannels=gl=>{
             e.y = e.homeY;
             e.vy = 0;
             e.state = 'submerged';
-            e.leapTimer = e.leapInterval;
+            SDR.Crew.submerge(e);
             Events.emit('lava:impact',{x:e.x+e.w*.5,z:e.z,speed:3.29,radius:.39});
             _burst('lava_plume', [e.x + e.w * 0.5, e.homeY + 0.25, e.z], 8, { speed: 4.5, scale: 0.72 });
           }
         }
 
         // Player contact with leaping Magma Spark (cannot be stomped!)
-        if (p && !p.dead && e.state === 'leaping'&&Math.abs((p.z||0)-(e.z||0))<.664) {
+        if (p && !p.dead && e.state === 'leaping'&&!e.furnace75.wet&&!e.furnace75.plate&&Math.abs((p.z||0)-(e.z||0))<.664) {
           if (_aabbOverlap(p.x + 0.06, p.y + 0.06, p.w - 0.12, p.h - 0.12, e.x + 0.08, e.y + 0.08, e.w - 0.16, e.h - 0.16)) {
             _damagePlayer(p.x + p.w * 0.5 < e.x + e.w * 0.5 ? -1 : 1);
           }
@@ -41388,6 +42629,7 @@ W.drawChannels=gl=>{
 
       e.stepX=e.x; e.stepY=e.y;
       // ---- 2. Rivetback Shell-Idle & Shell-Sliding State Machine ----
+      if(e.state!=='patrol'){if(e.flask75)SDR.Crew.drop(e);if(e.mind)SDR.Crew.offDuty(e)}
       if (e.type === 'rivetback' && e.state === 'shell_idle') {
         e.vx *= Math.max(0, 1 - dt * 10);
         e.shellSpeed = 0;
@@ -41455,48 +42697,18 @@ W.drawChannels=gl=>{
           }
         }
       } else {
-        // ---- 3. Standard Ground Patrol (Capling & Walking Rivetback) ----
-        // Recognise a patrol edge before the pivot. Integrate the braking
-        // curve against the remaining distance so a slow turn cannot carry
-        // the back foot off a narrow shelf. Walls can still stop us exactly.
-        const spd = e.type === 'rivetback' ? RIVETBACK_SPEED : CAPLING_SPEED;
-        const shift=e.order?SDR.City.route(e,dt,spd):null;
-        if(shift!==null){
-          const acceleration=e.order.scared?26.88:e.type==='rivetback'?14.171:16.496;
-          e.vx+=M.clamp(shift-e.vx,-acceleration*dt,acceleration*dt);
-          e.bracing=e.grounded?M.clamp(1.-Math.abs(e.vx)/spd,0,1):0;
-          e.pivot=Math.max(0,(e.pivot||0)-dt*5.716);
-          e.vy=Math.max(MAX_FALL_SPEED,e.vy+ENEMY_GRAVITY*dt);
-          let report=_resolveEntityFallback(e,dt);
-          SDR.City.service(e,report,dt);
-        }else{
-        const sign=e.facing<0?-1:1;
-        const front=sign>0?e.x+e.w:e.x;
-        let room=sign>0?e.patrolMax-front:front-e.patrolMin;
-        if(!Number.isFinite(room))room=2;
-        if(e.grounded&&room>.05&&!_hasGroundSupportAt(front+sign*.403,e.y)){
-          room=Math.min(room,_hasGroundSupportAt(front+sign*.246,e.y)?.195:.039);
-        }
-        let limit=spd*(.278+.722*M.smoothstep(.0,.268,room));
-        if(!e.grounded)limit=spd;
-        const acceleration=e.type==='rivetback'?20.5:21.7;
-        const goal=sign*limit;
-        e.vx+=M.clamp(goal-e.vx,-acceleration*dt,acceleration*dt);
-        e.bracing=e.grounded?(1-Math.min(1,Math.abs(e.vx)/spd)):0;
-        e.pivot=Math.max(0,(e.pivot||0)-dt*5.2);
-        e.vy = Math.max(MAX_FALL_SPEED, e.vy + ENEMY_GRAVITY * dt);
-        const rep = _resolveEntityFallback(e, dt);
-        const edge=sign>0?e.x+e.w:e.x;
-        const blocked=rep.hitWallDir!==0;
-        const atEnd=sign>0?edge>=e.patrolMax-.009:edge<=e.patrolMin+.009;
-        if(blocked||atEnd||(e.grounded&&!_hasGroundSupportAt(edge+sign*.14,e.y))){
-          e.facing=blocked?-rep.hitWallDir:-sign;
-          e.vx=0;
-          e.pivot=1;
-        }
-        }
+        // The planner requests a velocity; ordinary solids, gravity and
+        // contact damage still own the actual motion and collisions.
+        const spd=e.type==='rivetback'?RIVETBACK_SPEED:CAPLING_SPEED;
+        const shift=SDR.City.route(e,dt,spd);
+        const cap=e.mind.accel*dt;
+        e.vx+=M.clamp(shift-e.vx,-cap,cap);
+        e.bracing=e.grounded?M.clamp(1-Math.abs(e.vx)/spd,0,1):0;
+        e.pivot=Math.max(0,(e.pivot||0)-dt*5.716);
+        e.vy=Math.max(MAX_FALL_SPEED,e.vy+ENEMY_GRAVITY*dt);
+        const report=_resolveEntityFallback(e,dt);
+        SDR.City.service(e,report,dt);
       }
-
       if (e.y < minY - 2.0) {
         e.alive = false;
         if (e.arenaSpawned) _bossArenaSpawnedRivetbacks = Math.max(0, _bossArenaSpawnedRivetbacks - 1);
@@ -41741,7 +42953,7 @@ W.drawChannels=gl=>{
       patrolMax: maxX,
       arenaSpawned: true
     });
-    k.vy = -2.0;
+    k.vy = -2.0;k.flask75=true;
     State.enemies.push(k);
     _bossArenaSpawnedRivetbacks++;
     _burst('mortar_dust', [dropX + 0.4, dropY, 0], 8, { speed: 3.2, scale: 0.9 });
@@ -42128,6 +43340,7 @@ W.drawChannels=gl=>{
     const distToPlayer = pCx - bcx;
     const absDist = Math.abs(distToPlayer);
 
+    SDR.Crew.furnaceFeet(boss,dt);
     boss.stateTimer -= dt;
     boss.vulnerableStomp = (boss.state === 'stunned');
     _updateBossFx(boss, arena, dt);
@@ -42212,7 +43425,10 @@ W.drawChannels=gl=>{
         const vySpread = boss.phase === 3
           ? (shotIdx === 0 ? -1.4 : (shotIdx === 1 ? 0.2 : 1.6))
           : (shotIdx === 0 ? -1.0 : 0.8);
-        _fireBossFlame(boss, vySpread, 1.0 + shotIdx * 0.06);
+        if(!SDR.Crew.ventShot(boss)){
+          boss.vent75=0;
+          _fireBossFlame(boss, vySpread, 1.0 + shotIdx * 0.06)
+        }
         boss.breathShotsLeft--;
         boss.breathShotTimer = boss.phase === 3 ? 0.26 : 0.34;
       }
@@ -42464,7 +43680,7 @@ W.drawChannels=gl=>{
         if (meshes && typeof meshes.drawRivetback === 'function') {
           meshes.drawRivetback(e, t);
         }
-      } else if (e.type === 'cinderling' && e.state === 'leaping') {
+      } else if (e.type === 'cinderling' && (e.state === 'leaping'||e.furnace75?.warning>.006)) {
         meshes.drawSpark(e,t);
       }
     }
@@ -44319,7 +45535,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
   const crystal=`<svg viewBox="0 0 15 23" width="15" height="23" aria-hidden="true"><path d="M7.5 1 14 10v3l-6.5 9L1 13v-3z" fill="currentColor" fill-opacity=".64" stroke="currentColor" stroke-width="1.2"/><path d="M7.5 1v21L5 10z" fill="#fff" opacity=".46"/><path d="M7.5 1 5 10l-4 3zM5 10l9 3-6.5 9z" fill="currentColor"/></svg>`;
   const launchScreen=`<section id="sdr-title-overlay" aria-labelledby="cc-title">
      <header class="cc-nav">
-      <div class="cc-mission">${crest}<div><span>Crown Works</span><small class="cc-byline">Super Dario  /  7.4  ·  ChetasLua</small></div></div>
+      <div class="cc-mission">${crest}<div><span>Crown Works</span><small class="cc-byline">Super Dario  /  7.5  ·  ChetasLua</small></div></div>
       <div class="cc-tools">
        <button id="cc-audio" aria-label="Sound on" title="Toggle sound">${SVG_SOUND_ON}</button>
        <button id="sdr-btn-title-lab" aria-label="Open Workshop" title="Open Workshop">${SVG_LAB} <span>Workshop</span><kbd>F2</kbd></button>
@@ -44688,6 +45904,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
 #sdr-lab-drawer .cc-pose-label{margin-top:13px}
 #sdr-lab-drawer #cc-poses {display:flex;gap:6px;}
 #sdr-lab-drawer #cc-poses button{flex:1}
+#sdr-lab-drawer #cc-poses.extra{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 #sdr-lab-drawer .sdr-chip{line-height:1.19;min-height:31px;border-radius:7px;color:#ecebe4;background:#f9fbff09;border:1px solid #fff1d41c;font-weight:600;letter-spacing:-.017em;padding:.47em .19em;font-size:clamp(11.5px,1.37vh,13px)}
 #sdr-lab-drawer .sdr-chip:hover{background:#fff2cc20;border-color:#ffe1a887}
 #sdr-lab-drawer .sdr-chip.active {background:#ffc24c26;color:#ffe9ae;border:1px solid #ffca65be}
@@ -45474,6 +46691,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       b.setAttribute('aria-pressed',String(Number(b.dataset.cast)===g.index))
     });
     const actions=_els.labDrawer.querySelector('#cc-poses');
+    actions.classList.toggle('extra',g.actions[g.index].length>5);
     actions.innerHTML=g.actions[g.index].map((name,i)=>'<button class="sdr-chip'+(g.loop===i?' active':'')+'" data-loop="'+i+'" aria-pressed="'+(g.loop===i)+'">'+name+'</button>').join('');
   const set=g.index===0?['Clean','Rain','Mud','Soot']:g.index===3?['Full','Crack','Breach','Rupture']:null;
   _els.labDrawer.querySelector('#cc-samples').innerHTML=!set?'':('<div class="sdr-lab-lbl">'+(g.index===0?'Workwear':'Armor integrity')+'</div><div class="sdr-seg-grid">'+set.map((s,j)=>'<button type="button" class="sdr-chip'+((g.subject?.sample||0)===j?' active':'')+'" aria-pressed="'+((g.subject?.sample||0)===j)+'" data-sample="'+j+'">'+s+'</button>').join('')+'</div>');
@@ -45825,7 +47043,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
       /* 6. Live Workshop / Showcase Inspector Drawer (hidden by default) */
       '<aside id="sdr-lab-drawer" class="sdr-glass sdr-hidden" aria-label="Workshop">' +
         '<div class="sdr-lab-head">' +
-          '<span class="sdr-lab-title">Workshop <small class="cc-lab-version">7.4</small></span>' +
+          '<span class="sdr-lab-title">Workshop <small class="cc-lab-version">7.5</small></span>' +
           '<button class="sdr-lab-close" id="sdr-lab-close" aria-label="Close Workshop" title="Close (Esc)">&times;</button>' +
         '</div>' +
 
@@ -45886,7 +47104,7 @@ const lifeIcon=`<svg viewBox="0 0 40 33" aria-hidden="true">
             '<div class="sdr-tel-cell"><span class="sdr-tel-k">Particles</span><span class="sdr-tel-v" id="sdr-tel-parts">0</span></div>' +
           '</div>' +
         '</div>' +
-        '<details id="cc-colophon"><summary><span>V7.4</span>Credits &amp; rights</summary>' +
+        '<details id="cc-colophon"><summary><span>V7.5</span>Credits &amp; rights</summary>' +
           '<p>Super Dario: The Crown Conduit is an independent, noncommercial game by ChetasLua. No third-party affiliation or endorsement is claimed.</p>' +
           '<p>Procedural graphics, synthesized audio and embedded effects made with Sound. Checkpoints stay in this browser.</p>' +
           '<p>No third-party rights are granted. See LEGAL.md in the project repository for credits, privacy and rights requests.</p>' +

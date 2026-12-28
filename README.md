@@ -10,9 +10,11 @@ Krag Ironjaw took the three cores that power the Crown Works. Get the water movi
 
 The entire 3D game runs in [one HTML file](index.html). That includes the renderer, physics, procedurally built characters and environments, interface, and embedded sound effects. No install, build step or external assets. The five pictures on this page are in-game captures, not files the game loads.
 
-**V7.4 · Footwork, fire & flowing water.** Dario plants his boots on moving lifts, reaches for ledges and bends his knees to take a hard landing. A sprint through a stream kicks up a wake. Jump out and watch the water fly off his heels.
+**V7.5 · The night shift.** Caplings shield their cargo from sparks. Rivetbacks plant a boot and dip a shoulder before they charge. If you slip past, they search where they last saw you, then go back to work.
 
-**Try it at the first leak.** Click or tap the dry grass just to the right of the stream, near the front edge of the path. Once it catches, hit the red wheel by the spout. The water takes a moment to reach the flames. You can step into the jet to block it, or fire through it to cool a shot in midair.
+**Distract a guard.** Press **2** on the title screen. Walk past the first red wheel and click or tap the little furnace beneath the gold gear block. A Rivetback with a blue flask will stop to put it out. If the flask is empty, watch where the guard goes to refill it.
+
+**Turn the tables on Krag.** Stomp a guard carrying a blue flask. Lure Krag into the spill just before he breathes fire. His next shot comes out as steam. Jump the one after it.
 
 ## Work orders
 
@@ -41,6 +43,8 @@ The entire 3D game runs in [one HTML file](index.html). That includes the render
 | Look around / change camera | Right-drag / **C** |
 | Pause / Workshop | **P** or **Esc** / **F2** |
 
+**Try the first leak.** At the Aqueduct, click or tap the dry grass just past the stream, near the front edge of the path. Watch the worker react, then hit the red wheel by the spout to wash the flames away.
+
 **Landing on a small platform?** Let go of the direction in midair to shorten your reach. Hold through the landing to keep running. A moving lift lends you some of its speed at takeoff.
 
 **Camera comfort:** Press **C** to cycle through Follow, Close and Wide. For less camera travel, open **Workshop (F2)** and enable **Steady camera**. You can still look around manually.
@@ -49,7 +53,7 @@ The entire 3D game runs in [one HTML file](index.html). That includes the render
 
 **Standard gamepad:** Move with the left stick, look with the right. On an Xbox layout use **A** to jump, **Y** to duck, **LB** to run and **RB** to fire.
 
-**Offline:** [Save the HTML file][download], then open it in a browser with WebGL 2. Choose **Workshop → Medium** for lighter rendering. From the title, open the Workshop to turn the models, inspect Dario’s workwear and see Krag’s damaged armor. Use **1 / 2 / 3** on the title screen to start a specific site.
+**Offline:** [Save the HTML file][download], then open it in a browser with WebGL 2. Choose **Workshop → Medium** for lighter rendering. From the title, open the Workshop to turn the models, inspect Dario’s workwear and see Krag’s damaged armor. Try **Capling → Shake**, **Rivetback → Charge** and **Magma Spark → Quench** at half speed. Use **1 / 2 / 3** on the title screen to start a specific site.
 
 **Saving:** Light a beacon to save on this device. Choose **Continue shift** on the title screen in the same browser and location. The online game and downloaded file have separate storage. If browser storage is blocked, the game still runs but a save might not survive a reload. Changing tabs pauses the action and sound. Resume when you’re ready.
 
